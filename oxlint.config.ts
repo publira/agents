@@ -12,6 +12,13 @@ export default defineConfig({
   jsPlugins: jsPlugins.jsPlugins,
   overrides: [
     {
+      // SonarJS 4.2.3 no longer limits this rule to test files itself.
+      files: ["**/*.{test,spec,cy}.{js,mjs,cjs,jsx,vue,ts,mts,cts,tsx}"],
+      rules: {
+        "sonarjs/no-empty-test-file": "error",
+      },
+    },
+    {
       // A webhook handler is named after the GitHub event it receives, such
       // as `pull_request`, which is snake_case.
       files: ["apps/chachamaru/src/webhooks/**"],
@@ -107,6 +114,8 @@ export default defineConfig({
     // The repeated strings are the members of string literal unions, such as
     // `status: "pull-request"`, which TypeScript already checks.
     "sonarjs/no-duplicate-string": "off",
+    // Keep the rule active on test files rather than ordinary source files.
+    "sonarjs/no-empty-test-file": "off",
     // A function that returns nothing on some paths ends them with `return;`,
     // since `unicorn/no-useless-undefined` rejects `return undefined;`.
     "sonarjs/no-inconsistent-returns": "off",
