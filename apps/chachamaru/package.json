@@ -27,7 +27,7 @@
     "@publira/pnpm-workspace": "workspace:*",
     "@vercel/sandbox": "5.1.0",
     "ai": "7.0.187",
-    "eve": "1.6.1",
+    "eve": "1.7.0",
     "zod": "catalog:"
   },
   "devDependencies": {
