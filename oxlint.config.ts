@@ -31,7 +31,6 @@ export default defineConfig({
       // Vercel Sandbox it creates for itself, not a directory on the host, and
       // the tests name the same path in the commands they expect.
       files: [
-        "apps/chachamaru/src/ai/apply-patch.test.ts",
         "apps/chachamaru/src/ai/lint-findings-fixer.test.ts",
         "apps/chachamaru/src/jobs/apply-lint-fixes.ts",
         "apps/chachamaru/src/jobs/apply-lint-fixes.test.ts",
@@ -67,14 +66,9 @@ export default defineConfig({
       },
     },
     {
-      // `parsePatch` reads a patch line by line, with a branch for each kind
-      // of line that ends in `continue`, and the precedent search tries each
-      // merged pull request in turn, moving on to the next as soon as one
-      // does not qualify.
-      files: [
-        "apps/chachamaru/src/ai/apply-patch.ts",
-        "apps/chachamaru/src/jobs/approve-equivalent-renovate-update.ts",
-      ],
+      // The precedent search tries each merged pull request in turn, moving
+      // on to the next as soon as one does not qualify.
+      files: ["apps/chachamaru/src/jobs/approve-equivalent-renovate-update.ts"],
       rules: {
         "sonarjs/cognitive-complexity": "off",
         "sonarjs/too-many-break-or-continue-in-loop": "off",
@@ -92,10 +86,9 @@ export default defineConfig({
     },
     {
       // These regular expressions are grammars written down whole, such as a
-      // semantic version, an OCI reference, and an `apply_patch` heredoc, and
-      // the comment above each says what it matches.
+      // semantic version and an OCI reference, and the comment above each
+      // says what it matches.
       files: [
-        "apps/chachamaru/src/ai/apply-patch.ts",
         "packages/maintenance-policies/src/devcontainer-lock-file.ts",
         "packages/maintenance-policies/src/release-age-exclusion.ts",
       ],
