@@ -83,12 +83,14 @@ const CHECK_RESERVE_MS = MODEL_FILES_FIX_TIMEOUT_MS + LINT_TIMEOUT_MS + 15_000;
  * How long the sandbox may live, within the 800 seconds the project allows
  * the Vercel Function that the webhook handler and the hourly sweep run in.
  * On publira/publira the fetch, the install, and the three runs of
- * ultracite before the model take up to 200 seconds; with the 90 the model
+ * ultracite before the model take up to 200 seconds; with the 300 the model
  * may work and the reserve after it, the model gets its whole time with
- * some to spare, and a repository whose lint takes longer still has a
- * sandbox that stops well within the function.
+ * some to spare. The 110 seconds left of the function cover the GitHub reads
+ * before the sandbox and the writes after it, and a repository whose lint
+ * takes longer still has a sandbox that stops within the function, with
+ * less time for the model.
  */
-const SANDBOX_TIMEOUT_MS = 480_000;
+const SANDBOX_TIMEOUT_MS = 690_000;
 
 // How much of the check's output and of the automatic fix's diff the model
 // reads, from their ends.
