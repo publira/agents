@@ -2,10 +2,14 @@ import { defineSchedule } from "eve/schedules";
 
 import { createModelLintFindingsFixer } from "#ai/lint-findings-fixer.ts";
 import { evaluateRenovateUpdatesEverywhere } from "#jobs/evaluate-renovate-update.ts";
+import { functionDeadline } from "#runtime/function-deadline.ts";
 import { getGitHubApp } from "#runtime/github-app.ts";
 import { log, withFields } from "#runtime/log.ts";
 import { readSettings } from "#runtime/settings.ts";
-import { createVercelSandboxRunner } from "#sandbox/runner.ts";
+import {
+  createVercelSandboxRunner,
+  limitSandboxesToDeadline,
+} from "#sandbox/runner.ts";
 
 // Evaluates every open Renovate pull request in the repositories the App is
 // installed on: syncs their Dev Container lock files, regenerates their
@@ -20,6 +24,9 @@ export default defineSchedule({
   // Hourly, at minute 30.
   cron: "30 * * * *",
   async run() {
+    // The function started with the run, as far as the bot can tell.
+    const deadline = functionDeadline();
+
     const scheduleLog = withFields(log, {
       schedule: "evaluate-renovate-updates",
     });
@@ -37,7 +44,11 @@ export default defineSchedule({
     await evaluateRenovateUpdatesEverywhere({
       fixer: createModelLintFindingsFixer(),
       log: scheduleLog,
-      sandbox: createVercelSandboxRunner({ log: scheduleLog }),
+      // A sandbox that would outlive the function is left to the next run.
+      sandbox: limitSandboxesToDeadline(
+        createVercelSandboxRunner({ log: scheduleLog }),
+        deadline
+      ),
       app,
       settings,
     });

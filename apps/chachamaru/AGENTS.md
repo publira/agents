@@ -50,6 +50,8 @@ A job that has to run a third-party tool, such as the skills update running `npx
 
 The model that fixes the lint findings works in the lint fix's sandbox for the same reason: eve opens a sandbox only for an agent session, and a job can start no session with a declared subagent. Before the model starts, the job cuts the sandbox off from the network (`Sandbox.denyNetwork`); the model's calls run in the app runtime, so the sandbox needs none. Give the model only what the bot produces, such as a command's output or a diff, never text someone wrote on GitHub.
 
+A Vercel Function does not learn how much of its time is left, and one stopped while its job waits for a sandbox stops the job before its writes, so the next run starts on the same head again. The Renovate updates' sweep and webhook handlers, which start a sandbox after other work of the same function, therefore pass the jobs a runner limited with `limitSandboxesToDeadline` to the function's deadline, counted from when the function started (`functionDeadline`): it refuses a sandbox whose timeout, with the time for the writes after it, does not fit in what is left. A job that is passed such a runner catches the refusal (`SandboxDeadlineError`) and reports the work as skipped, with the refusal as the reason, for a later run to take up. The skills update starts all its sandboxes when its function starts, and they stop well within it.
+
 ## Deployment
 
 The Vercel project's Root Directory is `apps/chachamaru`.

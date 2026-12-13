@@ -35,7 +35,7 @@ const setup = ({
   const log = vi.fn<Log>();
 
   return {
-    context: { app, log },
+    context: { deadline: 0, app, log },
     handlers: createReleaseAgeExemptionHandlers({
       approve,
       readSettings: () => ({ dryRun, renovateAutoMerge: false }),

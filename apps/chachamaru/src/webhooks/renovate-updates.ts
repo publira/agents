@@ -12,7 +12,10 @@ import {
 import { withFields } from "#runtime/log.ts";
 import type { Log } from "#runtime/log.ts";
 import { readSettings } from "#runtime/settings.ts";
-import { createVercelSandboxRunner } from "#sandbox/runner.ts";
+import {
+  createVercelSandboxRunner,
+  limitSandboxesToDeadline,
+} from "#sandbox/runner.ts";
 import type { SandboxRunner } from "#sandbox/runner.ts";
 
 import type { WebhookHandler } from "./receive-webhook.ts";
@@ -85,15 +88,16 @@ export interface RenovateUpdateHandlerOptions {
   readSettings: typeof readSettings;
   /**
    * Creates the sandbox runner that regenerates generated output and
-   * applies the automatic lint fixes.
+   * applies the automatic lint fixes, which starts no sandbox that would
+   * outlive the delivery's function (`deadline`).
    */
-  createSandbox: (log: Log) => SandboxRunner;
+  createSandbox: (log: Log, deadline: number) => SandboxRunner;
   /** Fixes the findings the automatic lint fixes leave. */
   fixer: LintFindingsFixer;
 }
 
-const createRepositorySandbox = (log: Log) =>
-  createVercelSandboxRunner({ log });
+const createRepositorySandbox = (log: Log, deadline: number) =>
+  limitSandboxesToDeadline(createVercelSandboxRunner({ log }), deadline);
 
 /**
  * The handlers that approve equivalent Renovate updates, and auto-merge them,
@@ -130,7 +134,7 @@ export const createRenovateUpdateHandlers = ({
   // What the jobs of one delivery share.
   const prepare = async (
     payload: Payload,
-    { app, log }: Parameters<WebhookHandler>[1]
+    { app, deadline, log }: Parameters<WebhookHandler>[1]
   ) => {
     const repo = payload.repository.name;
 
@@ -152,7 +156,7 @@ export const createRenovateUpdateHandlers = ({
             installationId: payload.installation.id,
             repo,
           }),
-        sandbox: createSandbox(installationLog),
+        sandbox: createSandbox(installationLog, deadline),
       }),
       settings: read(log),
       octokit,

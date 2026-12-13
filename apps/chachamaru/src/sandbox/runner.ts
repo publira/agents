@@ -61,6 +61,49 @@ export interface SandboxOptions {
 
 const DEFAULT_VCPUS = 2;
 
+/**
+ * How much of the function a job needs after its sandbox stops, for the
+ * GitHub writes of what came out of it: a commit, a comment, and minimizing
+ * the earlier comments, each a few requests.
+ */
+export const WRITES_RESERVE_MS = 60_000;
+
+/**
+ * The sandbox would not stop, with the time for the writes after it, before
+ * the function running the job is stopped. The job leaves the pull request
+ * to a later run.
+ */
+export class SandboxDeadlineError extends Error {
+  override name = "SandboxDeadlineError";
+}
+
+/**
+ * Starts a sandbox through `runner` only when it stops, at its timeout, at
+ * least {@link WRITES_RESERVE_MS} before `deadline`, and refuses it with a
+ * {@link SandboxDeadlineError} otherwise. A function that is stopped while
+ * a job waits for its sandbox stops the job before its writes, and the next
+ * run starts on the same head again.
+ */
+export const limitSandboxesToDeadline =
+  (
+    runner: SandboxRunner,
+    deadline: number,
+    now: () => number = Date.now
+  ): SandboxRunner =>
+  (task, options) => {
+    const left = deadline - now();
+
+    if (options.timeoutMs + WRITES_RESERVE_MS > left) {
+      return Promise.reject(
+        new SandboxDeadlineError(
+          `${Math.max(0, Math.floor(left / 1000))} seconds are left of the function, too few for a sandbox of ${options.timeoutMs / 1000} seconds and ${WRITES_RESERVE_MS / 1000} more for the writes after it`
+        )
+      );
+    }
+
+    return runner(task, options);
+  };
+
 export interface VercelSandboxRunnerOptions {
   log: Log;
 }

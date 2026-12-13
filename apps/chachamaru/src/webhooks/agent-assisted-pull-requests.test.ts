@@ -23,7 +23,7 @@ const setup = ({
   };
 
   return {
-    context: { app, log: vi.fn<Log>() },
+    context: { app, deadline: 0, log: vi.fn<Log>() },
     handlers: createAgentAssistedPullRequestHandlers({
       label,
       readSettings: () => ({ dryRun, renovateAutoMerge: false }),

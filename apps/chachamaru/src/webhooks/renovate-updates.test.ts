@@ -11,6 +11,7 @@ import type { Log } from "#runtime/log.ts";
 import type { SandboxRunner } from "#sandbox/runner.ts";
 
 import { createRenovateUpdateHandlers } from "./renovate-updates.ts";
+import type { RenovateUpdateHandlerOptions } from "./renovate-updates.ts";
 
 const BOT = "chachamaru-bot[bot]";
 
@@ -46,6 +47,9 @@ const app: GitHubApp = {
   octokit: createGitHubClient(),
 };
 
+// When the delivery's function is stopped.
+const DEADLINE = Date.UTC(2026, 11, 13);
+
 const sandbox: SandboxRunner = () =>
   Promise.reject(new Error("The handler does not run it itself"));
 
@@ -60,21 +64,26 @@ const setup = ({ autoMerge = false } = {}) => {
 
   const fixLint = vi.fn<typeof fixLintAndLog>(() => Promise.resolve(false));
 
+  const createSandbox = vi.fn<RenovateUpdateHandlerOptions["createSandbox"]>(
+    () => sandbox
+  );
+
   return {
+    createSandbox,
     evaluate,
     evaluateEverywhere,
     fixLint,
-    context: { app, log: vi.fn<Log>() },
+    context: { app, deadline: DEADLINE, log: vi.fn<Log>() },
     /** The pull requests evaluated one by one. */
     evaluated: () => evaluate.mock.calls.map(([options]) => options.pullNumber),
     /** The pull requests the lint fixes were applied to. */
     fixed: () => fixLint.mock.calls.map(([options]) => options.pullNumber),
     handlers: createRenovateUpdateHandlers({
-      createSandbox: () => sandbox,
       readSettings: () => ({
         dryRun: false,
         renovateAutoMerge: autoMerge,
       }),
+      createSandbox,
       evaluate,
       evaluateEverywhere,
       fixLint,
@@ -247,7 +256,8 @@ describe("check_suite", () => {
   it.each(["failure", "timed_out"])(
     "applies the lint fixes to the pull requests of a suite that ended in %s",
     async (conclusion) => {
-      const { context, evaluated, fixLint, fixed, handlers } = setup();
+      const { context, createSandbox, evaluated, fixLint, fixed, handlers } =
+        setup();
 
       await handlers.check_suite(
         delivery("check_suite", {
@@ -267,6 +277,11 @@ describe("check_suite", () => {
         repo: "agents",
         reviewer: BOT,
       });
+      // The sandbox stops within the delivery's function.
+      expect(createSandbox).toHaveBeenCalledWith(
+        expect.any(Function),
+        DEADLINE
+      );
       options?.log("info", "line");
       expect(context.log).toHaveBeenCalledWith("info", "line", {
         installation: 42,

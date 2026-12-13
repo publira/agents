@@ -535,7 +535,8 @@ export interface EvaluateRenovateUpdatesEverywhereOptions {
  * once. A regeneration's sandbox and a lint fix's can each live up to 690
  * seconds, of the 800 the function running the sweep has, so one after
  * another, a slow one would leave the next too little time, every hour
- * again.
+ * again. A sandbox that would no longer stop within the function is not
+ * started at all (`limitSandboxesToDeadline`).
  */
 export const SWEEP_SANDBOX_CONCURRENCY = 4;
 
@@ -565,7 +566,8 @@ const forEachConcurrently = async <T>(
  * repository's pull requests, a few at a time, and applies the automatic lint
  * fixes to those whose checks failed, then evaluates the rest one at a time;
  * a pull request whose head either moves, or would in a dry run, is left to
- * the push's evaluation.
+ * the push's evaluation. Pass a sandbox limited to the function's deadline:
+ * the jobs leave a pull request whose sandbox it refuses to a later run.
  */
 export const evaluateRenovateUpdatesEverywhere = async ({
   app,
