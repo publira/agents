@@ -709,7 +709,7 @@ describe(applyLintFixes, () => {
     await run(github, sandbox, { dryRun: true });
 
     expect(sandbox.requested()).toStrictEqual([
-      { timeoutMs: 480_000, vcpus: 4 },
+      { timeoutMs: 690_000, vcpus: 4 },
     ]);
   });
 

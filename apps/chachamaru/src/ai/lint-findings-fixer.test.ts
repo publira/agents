@@ -166,10 +166,10 @@ describe(createModelLintFindingsFixer, () => {
     await expect(
       createModelLintFindingsFixer(model)(request(fakeSandbox()))
     ).resolves.toMatchObject({
-      run: { steps: 40, stopReason: "steps" },
+      run: { steps: 100, stopReason: "steps" },
       stopped: true,
     });
-    expect(model.doGenerateCalls).toHaveLength(40);
+    expect(model.doGenerateCalls).toHaveLength(100);
   });
 
   it("gives the model the automatic fix's diff", async () => {
@@ -482,7 +482,7 @@ describe(createModelLintFindingsFixer, () => {
     // The first command takes longer than the model may keep starting
     // steps, by the clock alone.
     vi.mocked(sandbox.run).mockImplementation(() => {
-      vi.setSystemTime(Date.now() + 91_000);
+      vi.setSystemTime(Date.now() + 301_000);
 
       return Promise.resolve({
         exitCode: 1,
@@ -494,7 +494,7 @@ describe(createModelLintFindingsFixer, () => {
     try {
       await expect(
         createModelLintFindingsFixer(model)(
-          request(sandbox, Date.now() + 200_000)
+          request(sandbox, Date.now() + 400_000)
         )
       ).resolves.toMatchObject({
         run: { steps: 1, stopReason: "time" },

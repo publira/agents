@@ -27,11 +27,14 @@ import { LINT_FINDINGS_MODEL, MODEL_PROVIDER_OPTIONS } from "./models.ts";
 // How long the model may keep starting steps, its tool calls included; the
 // step under way when this runs out is the last. The request's deadline,
 // which leaves the job the time to check the result, can cut it shorter.
-const WORK_MS = 90_000;
+// One run of the check takes about a minute, and a file the model fixes is
+// written out whole, so fixing the findings in several files takes minutes.
+const WORK_MS = 300_000;
 
 // How many steps, each a model call and the tools it calls, the model may
-// take.
-const MAX_STEPS = 40;
+// take: a bound on a model that keeps calling tools quickly, which leaves
+// the time, at about 3 seconds a step, the limit a run reaches first.
+const MAX_STEPS = 100;
 
 const COMMAND_TIMEOUT_MS = 60_000;
 
