@@ -184,97 +184,88 @@ describe(createModelLintFindingsFixer, () => {
     expect(sent).toContain("-# Comic Viewer \\n+# Comic Viewer");
   });
 
-  it("applies the patch of an apply_patch command itself", async () => {
-    const command = [
-      "cd /tmp/repository && apply_patch <<'PATCH'",
-      "*** Begin Patch",
-      "*** Update File: src/index.ts",
-      "-debugger;",
-      "+export {};",
-      "*** End Patch",
-      "PATCH",
-    ].join("\n");
-
-    const steps = [toolCall("bash", { command }), reply];
+  it("replaces the one occurrence of a string in a file", async () => {
+    const steps = [
+      toolCall("edit_file", {
+        new_string: "export {};",
+        old_string: "debugger;",
+        path: "src/index.ts",
+      }),
+      reply,
+    ];
 
     const model = new MockLanguageModelV4({
       doGenerate: () => Promise.resolve(steps.shift() ?? reply),
     });
 
     const sandbox = fakeSandbox();
-
-    await createModelLintFindingsFixer(model)(request(sandbox));
-
-    expect(sandbox.run).not.toHaveBeenCalledWith(
-      expect.objectContaining({ cmd: "bash" })
-    );
-    expect(sandbox.writeFile).toHaveBeenCalledWith(
-      "/tmp/repository/src/index.ts",
-      "export {};\n"
-    );
-    expect(JSON.stringify(model.doGenerateCalls[1]?.prompt)).toContain(
-      "Exit code 0\\nApplied the patch to src/index.ts."
-    );
-  });
-
-  it("applies a second update of a file to the first's result", async () => {
-    const command = [
-      "apply_patch <<'PATCH'",
-      "*** Begin Patch",
-      "*** Update File: src/index.ts",
-      "-debugger;",
-      "+console.log(1);",
-      "*** End Patch",
-      "*** Begin Patch",
-      "*** Update File: ./src/index.ts",
-      "-console.log(1);",
-      "+export {};",
-      "*** End Patch",
-      "PATCH",
-    ].join("\n");
-
-    const steps = [toolCall("bash", { command }), reply];
-
-    const model = new MockLanguageModelV4({
-      doGenerate: () => Promise.resolve(steps.shift() ?? reply),
+    vi.mocked(sandbox.run).mockResolvedValue({
+      exitCode: 0,
+      stderr: "",
+      stdout: "const a = 1;\ndebugger;\nconst b = '$&';\n",
     });
 
-    const sandbox = fakeSandbox();
+    await expect(
+      createModelLintFindingsFixer(model)(request(sandbox))
+    ).resolves.toMatchObject({ run: { toolCalls: ["edit_file"] } });
 
-    await createModelLintFindingsFixer(model)(request(sandbox));
-
+    expect(sandbox.run).toHaveBeenCalledWith(
+      expect.objectContaining({
+        args: ["--", "/tmp/repository/src/index.ts"],
+        cmd: "cat",
+      })
+    );
     expect(sandbox.writeFile).toHaveBeenCalledExactlyOnceWith(
       "/tmp/repository/src/index.ts",
-      "export {};\n"
+      "const a = 1;\nexport {};\nconst b = '$&';\n"
     );
-  });
-
-  it("changes nothing when a patch does not apply", async () => {
-    const command = [
-      "apply_patch <<'PATCH'",
-      "*** Begin Patch",
-      "*** Update File: src/index.ts",
-      "-console.log(1);",
-      "+export {};",
-      "*** End Patch",
-      "PATCH",
-    ].join("\n");
-
-    const steps = [toolCall("bash", { command }), reply];
-
-    const model = new MockLanguageModelV4({
-      doGenerate: () => Promise.resolve(steps.shift() ?? reply),
-    });
-
-    const sandbox = fakeSandbox();
-
-    await createModelLintFindingsFixer(model)(request(sandbox));
-
-    expect(sandbox.writeFile).not.toHaveBeenCalled();
     expect(JSON.stringify(model.doGenerateCalls[1]?.prompt)).toContain(
-      "Exit code 1\\nThe patch was not applied, and nothing changed: Cannot find these lines"
+      "Edited src/index.ts."
     );
   });
+
+  it.each([
+    {
+      content: "const a = 1;\n",
+      message: "old_string does not occur in src/index.ts, so nothing changed.",
+      occurs: "does not occur",
+    },
+    {
+      content: "debugger;\ndebugger;\n",
+      message: "old_string occurs 2 times in src/index.ts, so nothing changed.",
+      occurs: "occurs more than once",
+    },
+  ])(
+    "changes nothing when the string $occurs in the file",
+    async ({ content, message }) => {
+      const steps = [
+        toolCall("edit_file", {
+          new_string: "export {};",
+          old_string: "debugger;",
+          path: "src/index.ts",
+        }),
+        reply,
+      ];
+
+      const model = new MockLanguageModelV4({
+        doGenerate: () => Promise.resolve(steps.shift() ?? reply),
+      });
+
+      const sandbox = fakeSandbox();
+      vi.mocked(sandbox.run).mockResolvedValue({
+        exitCode: 0,
+        stderr: "",
+        stdout: content,
+      });
+
+      await createModelLintFindingsFixer(model)(request(sandbox));
+
+      expect(sandbox.writeFile).not.toHaveBeenCalled();
+      expect(JSON.stringify(model.doGenerateCalls[1]?.prompt)).toContain(
+        message
+      );
+    }
+  );
 
   it("gives the model a command's output without its color codes", async () => {
     const steps = [
