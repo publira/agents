@@ -109,7 +109,7 @@ describe(createModelLintFindingsFixer, () => {
 
         return Promise.resolve(step ?? reply);
       },
-      modelId: "openai/gpt-5.1-codex-mini",
+      modelId: "anthropic/claude-sonnet-5.5",
     });
 
     const sandbox = fakeSandbox();
@@ -117,7 +117,7 @@ describe(createModelLintFindingsFixer, () => {
     await expect(
       createModelLintFindingsFixer(model)(request(sandbox))
     ).resolves.toStrictEqual({
-      model: "openai/gpt-5.1-codex-mini",
+      model: "anthropic/claude-sonnet-5.5",
       run: {
         failedCalls: [],
         reply: "Removed the debugger statement.",
@@ -333,7 +333,7 @@ describe(createModelLintFindingsFixer, () => {
           ? untilAborted(abortSignal)
           : Promise.resolve(step);
       },
-      modelId: "openai/gpt-5.1-codex-mini",
+      modelId: "anthropic/claude-sonnet-5.5",
     });
 
     const sandbox = fakeSandbox();
@@ -341,7 +341,7 @@ describe(createModelLintFindingsFixer, () => {
     await expect(
       createModelLintFindingsFixer(model)(request(sandbox, Date.now() + 100))
     ).resolves.toStrictEqual({
-      model: "openai/gpt-5.1-codex-mini",
+      model: "anthropic/claude-sonnet-5.5",
       run: {
         failedCalls: ["no status: The operation was aborted due to timeout"],
         steps: 1,
@@ -399,13 +399,13 @@ describe(createModelLintFindingsFixer, () => {
           ? Promise.resolve(reply)
           : Promise.reject(error);
       },
-      modelId: "openai/gpt-5.1-codex-mini",
+      modelId: "anthropic/claude-sonnet-5.5",
     });
 
     await expect(
       createModelLintFindingsFixer(model)(request(fakeSandbox()))
     ).resolves.toStrictEqual({
-      model: "openai/gpt-5.1-codex-mini",
+      model: "anthropic/claude-sonnet-5.5",
       run: {
         failedCalls: Array.from(
           { length: 3 },
@@ -431,7 +431,7 @@ describe(createModelLintFindingsFixer, () => {
           ? Promise.reject(rateLimited("60"))
           : Promise.resolve(step);
       },
-      modelId: "openai/gpt-5.1-codex-mini",
+      modelId: "anthropic/claude-sonnet-5.5",
     });
 
     await expect(
@@ -439,7 +439,7 @@ describe(createModelLintFindingsFixer, () => {
         request(fakeSandbox(), Date.now() + 100)
       )
     ).resolves.toStrictEqual({
-      model: "openai/gpt-5.1-codex-mini",
+      model: "anthropic/claude-sonnet-5.5",
       run: {
         failedCalls: ["429: Rate limit exceeded"],
         steps: 1,
