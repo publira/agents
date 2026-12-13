@@ -31,6 +31,7 @@ import {
   stageChanges,
   tail,
 } from "#sandbox/git.ts";
+import { SandboxDeadlineError } from "#sandbox/runner.ts";
 import type { Sandbox, SandboxRunner } from "#sandbox/runner.ts";
 
 /** The subject of the bot's commit of regenerated output. */
@@ -491,6 +492,12 @@ const regenerateTarget = async (
           target,
         };
   } catch (error) {
+    // The function has too little time left for the sandbox: a later
+    // evaluation regenerates the target.
+    if (error instanceof SandboxDeadlineError) {
+      return { reason: error.message, status: "skipped", target: target.name };
+    }
+
     return {
       error: error instanceof Error ? error.message : String(error),
       status: "error",

@@ -21,6 +21,7 @@ import { z } from "zod";
 
 import { LintFindingsRunError } from "#ai/lint-findings-fixer.ts";
 import type { LintFindingsFixer } from "#ai/lint-findings-fixer.ts";
+import { limitSandboxesToDeadline } from "#sandbox/runner.ts";
 import type {
   Sandbox,
   SandboxCommand,
@@ -912,6 +913,26 @@ describe(applyLintFixes, () => {
       reason,
     });
     expect(sandbox.started()).toBe(0);
+  });
+
+  it("leaves the head to a later run when its sandbox would outlive the function", async () => {
+    const github = fakeGitHub({ fixture });
+    const sandbox = localSandbox({ origin: fixture.origin, root });
+
+    await expect(
+      applyLintFixes({
+        ...location,
+        octokit: github.octokit,
+        sandbox: limitSandboxesToDeadline(sandbox.runner, 749_000, () => 0),
+      })
+    ).resolves.toStrictEqual({
+      headSha: fixture.headSha,
+      reason:
+        "749 seconds are left of the function, too few for a sandbox of 690 seconds and 60 more for the writes after it",
+      status: "skipped",
+    });
+    expect(sandbox.started()).toBe(0);
+    expect(github.writes).toStrictEqual([]);
   });
 
   it("starts on any failed check, whatever its name", async () => {

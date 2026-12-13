@@ -14,6 +14,7 @@ import { createGitHubClient } from "@publira/github";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
+import { limitSandboxesToDeadline } from "#sandbox/runner.ts";
 import type {
   Sandbox,
   SandboxCommand,
@@ -417,13 +418,24 @@ const location = {
 const run = (
   github: ReturnType<typeof fakeGitHub>,
   sandbox: ReturnType<typeof localSandbox>,
-  options: { dryRun?: boolean; createReadToken?: () => Promise<string> } = {}
+  {
+    secondsLeft,
+    ...options
+  }: {
+    dryRun?: boolean;
+    createReadToken?: () => Promise<string>;
+    /** How much of the function is left for the sandboxes. */
+    secondsLeft?: number;
+  } = {}
 ) =>
   regenerateGeneratedOutput({
     ...location,
     ...options,
     octokit: github.octokit,
-    sandbox: sandbox.runner,
+    sandbox:
+      secondsLeft === undefined
+        ? sandbox.runner
+        : limitSandboxesToDeadline(sandbox.runner, secondsLeft * 1000, () => 0),
   });
 
 describe(regenerateGeneratedOutput, () => {
@@ -925,6 +937,35 @@ describe(regenerateGeneratedOutput, () => {
             target: "ios-packages",
           },
         ],
+      });
+    });
+
+    it("leaves a target whose sandbox would outlive the function to a later run", async () => {
+      const github = fakeGitHub({ changed: both, config: targets(), fixture });
+      const sandbox = localSandbox({ origin: fixture.origin, root });
+
+      // codegen's sandbox may live 450 seconds, and ios-packages' 330.
+      await expect(
+        run(github, sandbox, { secondsLeft: 400 })
+      ).resolves.toMatchObject({
+        targets: [
+          {
+            reason:
+              "400 seconds are left of the function, too few for a sandbox of 450 seconds and 60 more for the writes after it",
+            status: "skipped",
+            target: "codegen",
+          },
+          { status: "committed", target: "ios-packages" },
+        ],
+      });
+      expect(sandbox.started()).toBe(1);
+      // The commit does not name the target as completed.
+      expect(
+        github.writes.find(({ route }) => route.endsWith("/git/commits"))?.body
+      ).toMatchObject({
+        message: expect.stringMatching(
+          /\n\nRegenerated-target: ios-packages$/u
+        ),
       });
     });
 

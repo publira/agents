@@ -4,6 +4,7 @@ import { createGitHubClient } from "@publira/github";
 import type { GitHubApp } from "@publira/github";
 import { describe, expect, it, vi } from "vitest";
 
+import { FUNCTION_DURATION_MS } from "#runtime/function-deadline.ts";
 import type { Log } from "#runtime/log.ts";
 
 import { combineWebhookHandlers, receiveWebhook } from "./receive-webhook.ts";
@@ -65,16 +66,23 @@ const setup = (handlers: Record<string, WebhookHandler> = {}) => {
 
 describe(receiveWebhook, () => {
   it("runs the event's handler after answering", async () => {
+    vi.useFakeTimers({ now: Date.UTC(2026, 11, 13), toFake: ["Date"] });
     const handler = vi.fn<WebhookHandler>(() => Promise.resolve());
     const { log, options, settle } = setup({ pull_request: handler });
 
     const response = await receiveWebhook(webhookRequest(), options);
+    vi.useRealTimers();
 
     expect(response.status).toBe(202);
     await settle();
+    // The function's 800 seconds count from the request.
     expect(handler).toHaveBeenCalledWith(
       { id: "delivery-1", name: "pull_request", payload },
-      { app, log: expect.any(Function) }
+      {
+        app,
+        deadline: Date.UTC(2026, 11, 13) + FUNCTION_DURATION_MS,
+        log: expect.any(Function),
+      }
     );
     expect(log).toHaveBeenLastCalledWith("info", "Webhook handled", {
       action: "opened",
@@ -163,7 +171,7 @@ describe(receiveWebhook, () => {
 
 describe(combineWebhookHandlers, () => {
   const delivery = { id: "delivery-1", name: "pull_request", payload };
-  const context = { app, log: vi.fn<Log>() };
+  const context = { app, deadline: 0, log: vi.fn<Log>() };
 
   it("runs every handler of an event", async () => {
     const first = vi.fn<WebhookHandler>(() => Promise.resolve());

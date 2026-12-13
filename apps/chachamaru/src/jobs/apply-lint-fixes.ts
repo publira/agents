@@ -46,6 +46,7 @@ import {
   stageChanges,
   tail,
 } from "#sandbox/git.ts";
+import { SandboxDeadlineError } from "#sandbox/runner.ts";
 import type {
   Sandbox,
   SandboxCommandResult,
@@ -85,8 +86,9 @@ const CHECK_RESERVE_MS = MODEL_FILES_FIX_TIMEOUT_MS + LINT_TIMEOUT_MS + 15_000;
  * On publira/publira the fetch, the install, and the three runs of
  * ultracite before the model take up to 200 seconds; with the 300 the model
  * may work and the reserve after it, the model gets its whole time with
- * some to spare. The 110 seconds left of the function cover the GitHub reads
- * before the sandbox and the writes after it, and a repository whose lint
+ * some to spare. Of the 110 seconds left of the function, the sandbox
+ * starts only with 60 for the writes after it (`limitSandboxesToDeadline`),
+ * which leaves the GitHub reads before it 50, and a repository whose lint
  * takes longer still has a sandbox that stops within the function, with
  * less time for the model.
  */
@@ -1206,18 +1208,30 @@ export const applyLintFixes = async (
     ? await createReadToken()
     : undefined;
 
-  const fixed = await sandbox(
-    (session) =>
-      fixInSandbox(session, {
-        fixer: tried ? undefined : fixer,
-        headSha,
-        owner,
-        packageManager,
-        readToken,
-        repo,
-      }),
-    { timeoutMs: SANDBOX_TIMEOUT_MS, vcpus: SANDBOX_VCPUS }
-  );
+  let fixed: SandboxResult;
+
+  try {
+    fixed = await sandbox(
+      (session) =>
+        fixInSandbox(session, {
+          fixer: tried ? undefined : fixer,
+          headSha,
+          owner,
+          packageManager,
+          readToken,
+          repo,
+        }),
+      { timeoutMs: SANDBOX_TIMEOUT_MS, vcpus: SANDBOX_VCPUS }
+    );
+  } catch (error) {
+    // The function has too little time left for the sandbox: a later
+    // evaluation of the head, such as the next sweep, fixes it.
+    if (error instanceof SandboxDeadlineError) {
+      return skip(error.message);
+    }
+
+    throw error;
+  }
 
   if (fixed.status === "changed-before-fix") {
     return {

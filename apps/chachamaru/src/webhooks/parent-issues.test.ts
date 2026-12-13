@@ -62,7 +62,7 @@ const setup = ({
 
   return {
     close,
-    context: { app, log: vi.fn<Log>() },
+    context: { app, deadline: 0, log: vi.fn<Log>() },
     handlers: createParentIssueHandlers({
       close,
       readSettings: () => ({
