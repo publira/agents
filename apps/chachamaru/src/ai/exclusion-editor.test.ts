@@ -19,7 +19,7 @@ describe(createModelExclusionEditor, () => {
       doGenerate: {
         content: [{ text: '{"deleteLines":[2,3]}', type: "text" }],
         finishReason: { raw: "stop", unified: "stop" },
-        response: { modelId: "openai/gpt-5.2" },
+        response: { modelId: "anthropic/claude-opus-5.5" },
         warnings: [],
         usage,
       },
@@ -40,7 +40,7 @@ describe(createModelExclusionEditor, () => {
       })
     ).resolves.toStrictEqual({
       lineNumbers: [2, 3],
-      model: "openai/gpt-5.2",
+      model: "anthropic/claude-opus-5.5",
     });
 
     const sent = JSON.stringify(model.doGenerateCalls[0]?.prompt);

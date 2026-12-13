@@ -1068,7 +1068,7 @@ describe(applyLintFixes, () => {
   });
 });
 
-const MODEL = "openai/gpt-5.1-codex-mini";
+const MODEL = "anthropic/claude-sonnet-5.5";
 
 // What the stand-in model did, as the fixer reports it.
 const MODEL_RUN = {
@@ -1765,7 +1765,7 @@ describe(summarizeLintFixResult, () => {
           checkPassed: true,
           comment: { created: true, id: 7 },
           invoked: true,
-          model: "openai/gpt-5.1-codex-mini",
+          model: "anthropic/claude-sonnet-5.5",
           paths: ["README.md", "src/index.ts"],
           reason: "the model added comments that turn findings off",
           refusedPaths: [],
@@ -1788,7 +1788,7 @@ describe(summarizeLintFixResult, () => {
       comment: 7,
       commentCreated: true,
       commit: "fixed",
-      model: "openai/gpt-5.1-codex-mini",
+      model: "anthropic/claude-sonnet-5.5",
       modelCheckPassed: true,
       modelFailedCalls: ["429: Rate limit exceeded"],
       modelInvoked: true,

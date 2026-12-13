@@ -22,7 +22,7 @@ import {
   readApplyPatchCommand,
 } from "./apply-patch.ts";
 import type { ApplyPatchCommand } from "./apply-patch.ts";
-import { LINT_FINDINGS_MODEL } from "./models.ts";
+import { LINT_FINDINGS_MODEL, MODEL_PROVIDER_OPTIONS } from "./models.ts";
 
 // How long the model may keep starting steps, its tool calls included; the
 // step under way when this runs out is the last. The request's deadline,
@@ -312,10 +312,10 @@ const rateLimitedCall = z.object({
 
 /**
  * The model, with its calls that AI Gateway refuses for the rate limit made
- * again once it says they may be, as long as the run has the time. On the
- * free tier the team may make 5 requests a minute to a model, and a run
- * makes one for each step, so a run that waited only as long as the AI SDK
- * does, a few seconds and never for a minute, failed or ran out of time.
+ * again once it says they may be, as long as the run has the time. A run
+ * makes a request for each step, and a rate limit, AI Gateway's or that of
+ * the API key's organization, can ask it to wait up to a minute, which the
+ * AI SDK never does: it waits a few seconds and fails.
  */
 const waitingOutRateLimits = (model: ModelObject) =>
   wrapLanguageModel({
@@ -440,6 +440,7 @@ export const createModelLintFindingsFixer =
           run.toolCalls.push(...toolCallsOf(step.toolResults));
         },
         prompt: prompt(request),
+        providerOptions: MODEL_PROVIDER_OPTIONS,
         stopWhen: [stepCountIs(MAX_STEPS), () => Date.now() >= lastStep],
         tools: sandboxTools(request),
       });

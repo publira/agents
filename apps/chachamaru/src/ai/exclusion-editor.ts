@@ -7,7 +7,7 @@ import type {
   ExclusionEditRequest,
 } from "#jobs/remove-expired-release-age-exclusions.ts";
 
-import { AGENT_MODEL } from "./models.ts";
+import { AGENT_MODEL, MODEL_PROVIDER_OPTIONS } from "./models.ts";
 
 // How long the call may take, its retries included. A cleanup that runs out
 // of time fails, and the next day's run tries it again.
@@ -57,6 +57,7 @@ export const createModelExclusionEditor =
       abortSignal: AbortSignal.timeout(TIMEOUT_MS),
       output: Output.object({ name: "edit", schema: outputSchema }),
       prompt: prompt(request),
+      providerOptions: MODEL_PROVIDER_OPTIONS,
     });
 
     // The model that answered, for the Assisted-by trailer.

@@ -41,7 +41,7 @@ export interface ExclusionEditRequest {
 export interface ExclusionEdit {
   /** The lines of the block to delete; line 1 is the first. */
   lineNumbers: number[];
-  /** The model that chose them, such as `openai/gpt-5.2`. */
+  /** The model that chose them, such as `anthropic/claude-opus-5.5`. */
   model: string;
 }
 
