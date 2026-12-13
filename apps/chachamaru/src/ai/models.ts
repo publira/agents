@@ -9,15 +9,14 @@
 /**
  * The agent's model, which also chooses the lines of the
  * `minimumReleaseAgeExclude` block the fixed rules cannot sort out, so it
- * needs structured output too.
+ * needs structured output too. Both are small tasks.
  */
-export const AGENT_MODEL = "anthropic/claude-opus-5.5";
+export const AGENT_MODEL = "anthropic/claude-sonnet-5.5";
 
 /**
  * The model that fixes the lint findings the automatic fix leaves: many
  * small, bounded coding tasks, each within the time a sandbox has left, and
- * checked by the job afterwards. A faster model than the agent's does more
- * steps in that time.
+ * checked by the job afterwards.
  */
 export const LINT_FINDINGS_MODEL = "anthropic/claude-sonnet-5.5";
 
