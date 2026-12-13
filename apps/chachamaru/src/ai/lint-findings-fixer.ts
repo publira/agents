@@ -178,6 +178,20 @@ const sandboxTools = ({
       timeoutMs: commandTimeout(),
     });
 
+  // The AI SDK runs the tool calls of one step at once, and an edit reads a
+  // file before it writes it whole, so two edits of one file at once would
+  // keep only the last. The changes to a file are made one after another.
+  const changes = new Map<string, Promise<unknown>>();
+
+  const inTurn = <T>(file: string, change: () => Promise<T>): Promise<T> => {
+    const previous = changes.get(resolve(file)) ?? Promise.resolve();
+    // A change runs whether the one before it succeeded or not.
+    const next = Promise.allSettled([previous]).then(change);
+    changes.set(resolve(file), next);
+
+    return next;
+  };
+
   return {
     bash: tool({
       description:
@@ -204,31 +218,32 @@ const sandboxTools = ({
     edit_file: tool({
       description:
         "Replace one exact string in a file of the repository with another, by the file's path relative to the repository's directory. The string must occur exactly once in the file; otherwise nothing changes.",
-      async execute({ path: file, old_string: before, new_string: after }) {
-        const result = await read(file);
+      execute: ({ path: file, old_string: before, new_string: after }) =>
+        inTurn(file, async () => {
+          const result = await read(file);
 
-        if (result.exitCode !== 0) {
-          return `Cannot read ${file}: ${result.stderr}`;
-        }
+          if (result.exitCode !== 0) {
+            return `Cannot read ${file}: ${result.stderr}`;
+          }
 
-        const content = result.stdout;
-        const occurrences = content.split(before).length - 1;
+          const content = result.stdout;
+          const occurrences = content.split(before).length - 1;
 
-        if (occurrences !== 1) {
-          return occurrences === 0
-            ? `old_string does not occur in ${file}, so nothing changed. Read the file again and copy the lines exactly.`
-            : `old_string occurs ${occurrences} times in ${file}, so nothing changed. Include more of the lines around it, so that it occurs once.`;
-        }
+          if (occurrences !== 1) {
+            return occurrences === 0
+              ? `old_string does not occur in ${file}, so nothing changed. Read the file again and copy the lines exactly.`
+              : `old_string occurs ${occurrences} times in ${file}, so nothing changed. Include more of the lines around it, so that it occurs once.`;
+          }
 
-        const at = content.indexOf(before);
+          const at = content.indexOf(before);
 
-        await sandbox.writeFile(
-          resolve(file),
-          `${content.slice(0, at)}${after}${content.slice(at + before.length)}`
-        );
+          await sandbox.writeFile(
+            resolve(file),
+            `${content.slice(0, at)}${after}${content.slice(at + before.length)}`
+          );
 
-        return `Edited ${file}.`;
-      },
+          return `Edited ${file}.`;
+        }),
       inputSchema: z.object({
         new_string: z.string(),
         old_string: z.string().min(1),
@@ -254,11 +269,12 @@ const sandboxTools = ({
     write_file: tool({
       description:
         "Replace the whole content of a file of the repository, by its path relative to the repository's directory. To change part of a file, use edit_file instead.",
-      async execute({ path: file, content }) {
-        await sandbox.writeFile(resolve(file), content);
+      execute: ({ path: file, content }) =>
+        inTurn(file, async () => {
+          await sandbox.writeFile(resolve(file), content);
 
-        return `Wrote ${file}.`;
-      },
+          return `Wrote ${file}.`;
+        }),
       inputSchema: z.object({
         content: z.string(),
         path: z.string().min(1),

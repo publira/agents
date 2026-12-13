@@ -38,6 +38,18 @@ const toolCall = (
   usage,
 });
 
+// A call of edit_file on src/index.ts, as one of the calls of a step.
+const edit = (id: string, before: string, after: string) => ({
+  input: JSON.stringify({
+    new_string: after,
+    old_string: before,
+    path: "src/index.ts",
+  }),
+  toolCallId: id,
+  toolName: "edit_file",
+  type: "tool-call" as const,
+});
+
 const reply = {
   content: [{ text: "Removed the debugger statement.", type: "text" as const }],
   finishReason: { raw: "stop", unified: "stop" as const },
@@ -222,6 +234,43 @@ describe(createModelLintFindingsFixer, () => {
     expect(JSON.stringify(model.doGenerateCalls[1]?.prompt)).toContain(
       "Edited src/index.ts."
     );
+  });
+
+  it("makes the edits of one step to a file one after another", async () => {
+    const steps = [
+      {
+        ...toolCall("edit_file", {}),
+        content: [
+          edit("first", "debugger;", "export {};"),
+          edit("second", "const a = 1;", "const a = 2;"),
+        ],
+      },
+      reply,
+    ];
+
+    const model = new MockLanguageModelV4({
+      doGenerate: () => Promise.resolve(steps.shift() ?? reply),
+    });
+
+    // A sandbox whose file holds what was last written to it.
+    let file = "const a = 1;\ndebugger;\n";
+    const sandbox = fakeSandbox();
+    vi.mocked(sandbox.run).mockImplementation(({ cmd }) =>
+      Promise.resolve({
+        exitCode: 0,
+        stderr: "",
+        stdout: cmd === "cat" ? file : "",
+      })
+    );
+    vi.mocked(sandbox.writeFile).mockImplementation((_, content) => {
+      file = content;
+
+      return Promise.resolve();
+    });
+
+    await createModelLintFindingsFixer(model)(request(sandbox));
+
+    expect(file).toBe("const a = 2;\nexport {};\n");
   });
 
   it.each([
