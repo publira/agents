@@ -3,7 +3,11 @@ import { describe, expect, it } from "vitest";
 import { createGitHubClient } from "./client.ts";
 import { fakeGitHub } from "./fake-github.ts";
 import type { Json } from "./fake-github.ts";
-import { getRepositoryLabelState, removeIssueLabel } from "./label.ts";
+import {
+  getLabelAppliedAt,
+  getRepositoryLabelState,
+  removeIssueLabel,
+} from "./label.ts";
 
 const label = "/repos/publira/agents/labels/ai-assisted";
 const issueLabel = "/repos/publira/agents/issues/51/labels/ai-assisted";
@@ -74,5 +78,56 @@ describe(removeIssueLabel, () => {
     await expect(
       removeIssueLabel(createGitHubClient({ fetch: github.fetch }), options)
     ).rejects.toMatchObject({ status: 403 });
+  });
+});
+
+describe(getLabelAppliedAt, () => {
+  const events = "/repos/publira/agents/issues/51/events";
+
+  const options = {
+    issueNumber: 51,
+    name: "waiting-for-release",
+    owner: "publira",
+    repo: "agents",
+  };
+
+  it("reads when the label was last applied", async () => {
+    const github = fakeGitHub({
+      [`GET ${events}`]: [
+        {
+          created_at: "2026-12-01T00:00:00Z",
+          event: "labeled",
+          label: { name: "waiting-for-release" },
+        },
+        {
+          created_at: "2026-12-02T00:00:00Z",
+          event: "unlabeled",
+          label: { name: "waiting-for-release" },
+        },
+        {
+          created_at: "2026-12-03T00:00:00Z",
+          event: "labeled",
+          label: { name: "Waiting-For-Release" },
+        },
+        {
+          created_at: "2026-12-04T00:00:00Z",
+          event: "labeled",
+          label: { name: "bug" },
+        },
+        { created_at: "2026-12-05T00:00:00Z", event: "closed" },
+      ],
+    });
+
+    await expect(
+      getLabelAppliedAt(createGitHubClient({ fetch: github.fetch }), options)
+    ).resolves.toStrictEqual(new Date("2026-12-03T00:00:00Z"));
+  });
+
+  it("returns undefined when no event applied the label", async () => {
+    const github = fakeGitHub({ [`GET ${events}`]: [] });
+
+    await expect(
+      getLabelAppliedAt(createGitHubClient({ fetch: github.fetch }), options)
+    ).resolves.toBeUndefined();
   });
 });

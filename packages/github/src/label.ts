@@ -63,3 +63,38 @@ export const removeIssueLabel = async (
     throw error;
   }
 };
+
+// An issue's events differ in their fields by kind, and Octokit's types do
+// not tell them apart by `event`.
+const labeledEvent = z.object({
+  created_at: z.string(),
+  event: z.literal("labeled"),
+  label: z.object({ name: z.string() }),
+});
+
+/**
+ * Reads when a label was last applied to an issue or a pull request, from
+ * its `labeled` events, or returns `undefined` when none applied it. GitHub
+ * matches label names case-insensitively, and so does this.
+ */
+export const getLabelAppliedAt = async (
+  octokit: Octokit,
+  { owner, repo, issueNumber, name }: IssueLocation & { name: string }
+): Promise<Date | undefined> => {
+  const events = await octokit.paginate(octokit.rest.issues.listEvents, {
+    issue_number: issueNumber,
+    per_page: 100,
+    owner,
+    repo,
+  });
+
+  const times = events.flatMap((event) => {
+    const { data } = labeledEvent.safeParse(event);
+
+    return data?.label.name.toLowerCase() === name.toLowerCase()
+      ? [new Date(data.created_at).getTime()]
+      : [];
+  });
+
+  return times.length === 0 ? undefined : new Date(Math.max(...times));
+};

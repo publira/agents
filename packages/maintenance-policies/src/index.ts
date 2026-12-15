@@ -157,3 +157,13 @@ export {
   RENOVATE_LOGIN,
   RENOVATE_UPDATE_MARKER,
 } from "./renovate-update.ts";
+
+export type {
+  WaitingForReleaseInput,
+  WaitingForReleaseVerdict,
+} from "./waiting-for-release.ts";
+
+export {
+  evaluateWaitingForRelease,
+  WAITING_FOR_RELEASE_LABEL,
+} from "./waiting-for-release.ts";

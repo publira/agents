@@ -53,6 +53,13 @@ export type {
 
 export { addCommitToBranch, commitToBranch } from "./commit.ts";
 
+export type {
+  BranchCommitAtLocation,
+  CommitAncestryLocation,
+} from "./history.ts";
+
+export { containsCommit, getBranchCommitAt } from "./history.ts";
+
 export type { InstallationRepository } from "./installations.ts";
 
 export type {
@@ -72,7 +79,11 @@ export {
 
 export type { RepositoryLabelState } from "./label.ts";
 
-export { getRepositoryLabelState, removeIssueLabel } from "./label.ts";
+export {
+  getLabelAppliedAt,
+  getRepositoryLabelState,
+  removeIssueLabel,
+} from "./label.ts";
 
 export {
   listAppRepositories,
@@ -121,6 +132,10 @@ export type {
 } from "./review.ts";
 
 export { ensureReview, minimizeOutdatedReviews } from "./review.ts";
+
+export type { TagLocation } from "./tag.ts";
+
+export { getTagCommitSha } from "./tag.ts";
 
 export type { CommitFilesLocation, TreeFile } from "./tree.ts";
 
