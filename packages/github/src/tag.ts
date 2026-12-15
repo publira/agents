@@ -12,14 +12,13 @@ export interface TagLocation extends RepositoryName {
 const MAX_TAG_DEPTH = 8;
 
 /**
- * Reads when the commit a tag points to was made, as its committer date. An
- * annotated tag is followed to its commit. Fails when the tag does not exist
- * or does not point to a commit.
+ * Reads the commit a tag points to, following an annotated tag to its
+ * commit. Fails when the tag does not exist or does not point to a commit.
  */
-export const getTagCommitDate = async (
+export const getTagCommitSha = async (
   octokit: Octokit,
   { owner, repo, tag }: TagLocation
-): Promise<Date> => {
+): Promise<string> => {
   const { data: ref } = await octokit.rest.git.getRef({
     ref: `tags/${tag}`,
     owner,
@@ -45,11 +44,5 @@ export const getTagCommitDate = async (
     );
   }
 
-  const { data: commit } = await octokit.rest.git.getCommit({
-    commit_sha: sha,
-    owner,
-    repo,
-  });
-
-  return new Date(commit.committer.date);
+  return sha;
 };

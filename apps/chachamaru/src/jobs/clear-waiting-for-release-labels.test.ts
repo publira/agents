@@ -10,8 +10,48 @@ import {
 
 const BOT = "chachamaru-bot[bot]";
 const REPOSITORY = "/repos/publira/agents";
-const TAGGED_AT = "2026-12-14T09:30:00Z";
+
+// The default branch: `earlier`, then `tagged`, which v1.2.0 is tagged on
+// at 09:30, then `later`, merged at 11:00 before the release was published,
+// with how the tagged commit compares to each.
+const BRANCH = [
+  { comparison: "ahead", date: "2026-12-12T00:00:00Z", sha: "earlier" },
+  { comparison: "identical", date: "2026-12-14T09:30:00Z", sha: "tagged" },
+  { comparison: "behind", date: "2026-12-14T11:00:00Z", sha: "later" },
+];
+
+// Answers the reads of the default branch's history, or `undefined` for any
+// other route.
+const respondHistory = (route: string, url: URL) => {
+  if (route === `GET ${REPOSITORY}/commits`) {
+    const until = new Date(url.searchParams.get("until") ?? "");
+
+    return Response.json(
+      BRANCH.filter(({ date }) => new Date(date) <= until)
+        .toReversed()
+        .slice(0, 1)
+        .map(({ sha }) => ({ sha }))
+    );
+  }
+
+  const base =
+    /^GET \/repos\/publira\/agents\/compare\/(?<base>\w+)\.\.\.tagged$/u.exec(
+      route
+    )?.groups?.base;
+
+  const compared = BRANCH.find(({ sha }) => sha === base);
+
+  return compared === undefined
+    ? undefined
+    : Response.json({ status: compared.comparison });
+};
+
 const BEFORE = "2026-12-13T00:00:00Z";
+
+// After the tagged commit was made, which is the prerequisite's own merge.
+const AFTER_TAGGED = "2026-12-14T10:00:00Z";
+
+// After `later` was merged.
 const AFTER = "2026-12-14T12:00:00Z";
 
 const release = {
@@ -77,11 +117,10 @@ const fakeGitHub = (issues: readonly FakeIssue[]) => {
         return Response.json({ object: { sha: "tagged", type: "commit" } });
       }
 
-      if (route === `GET ${REPOSITORY}/git/commits/tagged`) {
-        return Response.json({
-          committer: { date: TAGGED_AT },
-          sha: "tagged",
-        });
+      const history = respondHistory(route, url);
+
+      if (history !== undefined) {
+        return history;
       }
 
       const { number, rest } =
@@ -160,7 +199,13 @@ const fakeGitHub = (issues: readonly FakeIssue[]) => {
   };
 };
 
-const options = { author: BOT, owner: "publira", repo: "agents", release };
+const options = {
+  author: BOT,
+  defaultBranch: "main",
+  owner: "publira",
+  repo: "agents",
+  release,
+};
 
 describe(clearWaitingForReleaseLabels, () => {
   it("clears an Issue labelled before the tagged commit, and comments", async () => {
@@ -174,10 +219,11 @@ describe(clearWaitingForReleaseLabels, () => {
           comment: { created: true, id: 1099 },
           issue: 10,
           labeledAt: "2026-12-13T00:00:00.000Z",
+          labeledBranchSha: "earlier",
           status: "cleared",
         },
       ],
-      taggedAt: "2026-12-14T09:30:00.000Z",
+      taggedSha: "tagged",
     });
     expect(github.writes).toStrictEqual([
       {
@@ -191,7 +237,17 @@ describe(clearWaitingForReleaseLabels, () => {
     ]);
   });
 
-  it("leaves an Issue labelled after the tagged commit", async () => {
+  it("clears an Issue labelled after the merge the release is tagged on", async () => {
+    const github = fakeGitHub([{ labeledAt: AFTER_TAGGED, number: 10 }]);
+
+    await expect(
+      clearWaitingForReleaseLabels({ ...options, octokit: github.octokit })
+    ).resolves.toMatchObject({
+      issues: [{ issue: 10, labeledBranchSha: "tagged", status: "cleared" }],
+    });
+  });
+
+  it("leaves an Issue labelled after a merge the release does not contain", async () => {
     const github = fakeGitHub([{ labeledAt: AFTER, number: 11 }]);
 
     await expect(
@@ -200,8 +256,9 @@ describe(clearWaitingForReleaseLabels, () => {
       issues: [
         {
           issue: 11,
+          labeledBranchSha: "later",
           reason:
-            "the label was applied after the tagged commit was made, so the release may not carry the prerequisite",
+            "the release does not contain the default branch as it was when the label was applied, so it may not carry the prerequisite",
           status: "left",
         },
       ],
@@ -316,6 +373,7 @@ describe(summarizeWaitingForReleaseIssueResult, () => {
         comment: { created: true, id: 1099 },
         issue: 10,
         labeledAt: "2026-12-13T00:00:00.000Z",
+        labeledBranchSha: "earlier",
         status: "cleared",
       })
     ).toStrictEqual({
@@ -325,6 +383,7 @@ describe(summarizeWaitingForReleaseIssueResult, () => {
       errorStatus: undefined,
       issue: 10,
       labeledAt: "2026-12-13T00:00:00.000Z",
+      labeledBranchSha: "earlier",
       modelInvoked: false,
       reason: undefined,
       status: "cleared",

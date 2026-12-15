@@ -2,37 +2,38 @@ import { describe, expect, it } from "vitest";
 
 import { evaluateWaitingForRelease } from "./waiting-for-release.ts";
 
-const taggedAt = new Date("2026-12-14T09:30:00Z");
+const labeledAt = new Date("2026-12-14T09:30:00Z");
 
 describe(evaluateWaitingForRelease, () => {
-  it.each([
-    ["before the tagged commit", "2026-12-13T00:00:00Z"],
-    ["at the tagged commit's time", "2026-12-14T09:30:00Z"],
-  ])("clears a label applied %s", (_, labeledAt) => {
+  it("clears a label applied to the default branch the release contains", () => {
     expect(
-      evaluateWaitingForRelease({ labeledAt: new Date(labeledAt), taggedAt })
+      evaluateWaitingForRelease({
+        labeledAt,
+        releaseContainsLabeledBranch: true,
+      })
     ).toStrictEqual({ action: "clear" });
   });
 
-  it("leaves a label applied after the tagged commit", () => {
-    expect(
-      evaluateWaitingForRelease({
-        labeledAt: new Date("2026-12-14T09:30:01Z"),
-        taggedAt,
-      })
-    ).toStrictEqual({
+  it.each([
+    [
+      "the release does not contain the branch it was applied to",
+      { labeledAt, releaseContainsLabeledBranch: false },
+      "the release does not contain the default branch as it was when the label was applied, so it may not carry the prerequisite",
+    ],
+    [
+      "the branch had no commit by then",
+      { labeledAt, releaseContainsLabeledBranch: undefined },
+      "the default branch had no commit when the label was applied",
+    ],
+    [
+      "no event tells when it was applied",
+      { labeledAt: undefined, releaseContainsLabeledBranch: undefined },
+      "no event tells when the label was applied",
+    ],
+  ])("leaves a label when %s", (_, input, reason) => {
+    expect(evaluateWaitingForRelease(input)).toStrictEqual({
       action: "leave",
-      reason:
-        "the label was applied after the tagged commit was made, so the release may not carry the prerequisite",
-    });
-  });
-
-  it("leaves a label when no event tells when it was applied", () => {
-    expect(
-      evaluateWaitingForRelease({ labeledAt: undefined, taggedAt })
-    ).toStrictEqual({
-      action: "leave",
-      reason: "no event tells when the label was applied",
+      reason,
     });
   });
 });

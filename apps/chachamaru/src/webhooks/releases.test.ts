@@ -22,7 +22,7 @@ const setup = () => {
         },
         { error: "Forbidden", errorStatus: 403, issue: 9, status: "failed" },
       ],
-      taggedAt: "2026-12-14T09:30:00.000Z",
+      taggedSha: "tagged",
     })
   );
 
@@ -54,7 +54,11 @@ const delivery = (action: string): WebhookDelivery => ({
       prerelease: false,
       tag_name: "v1.2.0",
     },
-    repository: { name: "agents", owner: { login: "publira" } },
+    repository: {
+      default_branch: "main",
+      name: "agents",
+      owner: { login: "publira" },
+    },
   },
 });
 
@@ -66,6 +70,7 @@ describe("release", () => {
 
     expect(clear).toHaveBeenCalledWith({
       author: BOT,
+      defaultBranch: "main",
       dryRun: true,
       owner: "publira",
       release: {
@@ -89,7 +94,7 @@ describe("release", () => {
         release: "v1.2.0",
         repo: "agents",
         status: "cleared",
-        taggedAt: "2026-12-14T09:30:00.000Z",
+        taggedSha: "tagged",
       })
     );
     expect(context.log).toHaveBeenCalledWith(

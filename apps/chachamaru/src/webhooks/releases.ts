@@ -14,6 +14,7 @@ const releaseEvent = z.object({
   installation: z.object({ id: z.number() }),
   release: z.object({ html_url: z.string(), tag_name: z.string() }),
   repository: z.object({
+    default_branch: z.string(),
     name: z.string(),
     owner: z.object({ login: z.string() }),
   }),
@@ -55,8 +56,9 @@ export const createReleaseHandlers = ({
     });
 
     try {
-      const { issues, taggedAt } = await clear({
+      const { issues, taggedSha } = await clear({
         author: await app.getBotLogin(),
+        defaultBranch: payload.repository.default_branch,
         octokit: await app.getInstallationOctokit(payload.installation.id),
         release: {
           tag: payload.release.tag_name,
@@ -73,14 +75,14 @@ export const createReleaseHandlers = ({
           result.status === "failed"
             ? "Waiting-for-release label evaluation failed"
             : "Waiting-for-release label evaluated",
-          { ...summarizeWaitingForReleaseIssueResult(result), taggedAt }
+          { ...summarizeWaitingForReleaseIssueResult(result), taggedSha }
         );
       }
 
       jobLog("info", "Release evaluated", {
         issues: issues.length,
         modelInvoked: false,
-        taggedAt,
+        taggedSha,
       });
     } catch (error) {
       jobLog("error", "Release evaluation failed", {

@@ -53,6 +53,13 @@ export type {
 
 export { addCommitToBranch, commitToBranch } from "./commit.ts";
 
+export type {
+  BranchCommitAtLocation,
+  CommitAncestryLocation,
+} from "./history.ts";
+
+export { containsCommit, getBranchCommitAt } from "./history.ts";
+
 export type { InstallationRepository } from "./installations.ts";
 
 export type {
@@ -128,7 +135,7 @@ export { ensureReview, minimizeOutdatedReviews } from "./review.ts";
 
 export type { TagLocation } from "./tag.ts";
 
-export { getTagCommitDate } from "./tag.ts";
+export { getTagCommitSha } from "./tag.ts";
 
 export type { CommitFilesLocation, TreeFile } from "./tree.ts";
 
