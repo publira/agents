@@ -72,7 +72,11 @@ export {
 
 export type { RepositoryLabelState } from "./label.ts";
 
-export { getRepositoryLabelState, removeIssueLabel } from "./label.ts";
+export {
+  getLabelAppliedAt,
+  getRepositoryLabelState,
+  removeIssueLabel,
+} from "./label.ts";
 
 export {
   listAppRepositories,
@@ -121,6 +125,10 @@ export type {
 } from "./review.ts";
 
 export { ensureReview, minimizeOutdatedReviews } from "./review.ts";
+
+export type { TagLocation } from "./tag.ts";
+
+export { getTagCommitDate } from "./tag.ts";
 
 export type { CommitFilesLocation, TreeFile } from "./tree.ts";
 
