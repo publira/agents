@@ -84,7 +84,9 @@ packages:
   });
 
   it("rejects a file that is not YAML", () => {
-    expect(() => listLockedPackageVersions("packages: [\n")).toThrow();
+    expect(() => listLockedPackageVersions("packages: [\n")).toThrow(
+      "Flow sequence in block collection"
+    );
   });
 
   it("reads the keys of a lock file before version 9", () => {
