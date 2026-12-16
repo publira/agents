@@ -60,20 +60,37 @@ describe(readRepositoryFile, () => {
     ).rejects.toThrow("publira/agents/pnpm-workspace.yaml is not a file");
   });
 
-  it("rejects a file the contents API does not return", async () => {
-    const fetchImpl = respondWith(
-      Response.json({
-        content: "",
-        encoding: "none",
-        name: "pnpm-workspace.yaml",
-        path: "pnpm-workspace.yaml",
-        type: "file",
-      })
-    );
+  it("reads a file over 1 MB as raw content", async () => {
+    const content = "lockfileVersion: '9.0'\n";
+
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        Response.json({
+          content: "",
+          encoding: "none",
+          name: "pnpm-lock.yaml",
+          path: "pnpm-lock.yaml",
+          type: "file",
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(content, {
+          headers: {
+            "content-type": "application/vnd.github.v3.raw; charset=utf-8",
+          },
+        })
+      );
 
     await expect(
       readRepositoryFile(createGitHubClient({ fetch: fetchImpl }), location)
-    ).rejects.toThrow("too large");
+    ).resolves.toBe(content);
+
+    const headers = new Headers(fetchImpl.mock.calls[1]?.[1]?.headers);
+    expect(headers.get("accept")).toBe("application/vnd.github.v3.raw");
+    expect(String(fetchImpl.mock.calls[1]?.[0])).toBe(
+      "https://api.github.com/repos/publira/agents/contents/pnpm-workspace.yaml?ref=main"
+    );
   });
 });
 
