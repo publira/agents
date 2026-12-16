@@ -7,7 +7,7 @@ import { getGitHubApp } from "#runtime/github-app.ts";
 
 export default defineTool({
   description:
-    "Check which minimumReleaseAgeExclude entries in a repository's pnpm-workspace.yaml are still needed. An entry is expired once every version it pins is older than the workspace's minimumReleaseAge, and waiting while one is not. It is kept when it pins no exact version (unpinned) or its package installs from a registry other than the public npm registry (other-registry). A daily schedule opens a pull request that removes expired entries.",
+    "Check which minimumReleaseAgeExclude entries in a repository's pnpm-workspace.yaml are still needed. An entry is expired once every version it pins is older than the workspace's minimumReleaseAge, and waiting while one is not. An entry that pins versions of a name pattern, such as @oxlint/binding-*@1.98.0, stands for the packages pnpm-lock.yaml lists at those versions, and is expired only once all of them are. It is kept when it pins no exact version (unpinned), its package installs from a registry other than the public npm registry (other-registry), or its pattern matches no package in pnpm-lock.yaml (unmatched). A daily schedule opens a pull request that removes expired entries.",
   async execute({ ref, repository }) {
     const name = parseRepositoryName(repository);
     const app = getGitHubApp();

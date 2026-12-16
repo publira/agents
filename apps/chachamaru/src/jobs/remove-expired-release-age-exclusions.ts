@@ -179,6 +179,13 @@ const pullRequestBody = (
     "## Verification",
     "",
     "- The publish times come from the npm registry.",
+    // Only an entry that pins versions of a name pattern can expire with `*`
+    // in it.
+    ...(expired.some(({ selector }) => selector.includes("*"))
+      ? [
+          "- An entry with `*` in its name stands for the packages `pnpm-lock.yaml` lists at the versions it pins, and every one of them is past the window.",
+        ]
+      : []),
     model === undefined
       ? "- The edit follows fixed rules; no model was involved."
       : "- The rules could not tell which comments belong to these entries, so a model chose the lines to delete. It can only delete lines, and it did not decide which entries expired.",
@@ -385,6 +392,8 @@ export const removeExpiredReleaseAgeExclusions = async ({
     now,
     registry,
     npmrc: await readOptionalRepositoryFile(octokit, { ...at, path: ".npmrc" }),
+    readLockfile: () =>
+      readOptionalRepositoryFile(octokit, { ...at, path: "pnpm-lock.yaml" }),
   });
 
   const expired = reports.flatMap(({ selector, verdict }) =>

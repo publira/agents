@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  combineReleaseAgeExclusionVerdicts,
   evaluateReleaseAgeExclusion,
   findReleaseAgeExclusionKeepReason,
+  isPackageNamePattern,
+  matchesPackageNamePattern,
 } from "./release-age-exclusion.ts";
 
 const ONE_DAY = 1440;
@@ -72,6 +75,8 @@ describe(findReleaseAgeExclusionKeepReason, () => {
     ["@next/env", ["16.3.8"]],
     ["webpack", ["4.47.0", "5.102.1"]],
     ["@buf/sdk", ["2.13.0-20260414192239-c17df5b2beca.1"]],
+    ["@oxlint/binding-*", ["1.98.0"]],
+    ["@next/*", ["16.3.8"]],
   ])("judges %s@%j", (name, versions) => {
     expect(
       findReleaseAgeExclusionKeepReason({
@@ -85,7 +90,11 @@ describe(findReleaseAgeExclusionKeepReason, () => {
   it.each([
     ["@publira/*", []],
     ["next", []],
-    ["@next/*", ["16.3.8"]],
+    ["@oxlint/binding-*", []],
+    ["@oxlint/binding-*", ["^1.98.0"]],
+    // Patterns pnpm refuses in an entry that pins versions.
+    ["oxlint-*", ["1.98.0"]],
+    ["@ox*/binding-linux-x64-gnu", ["1.98.0"]],
     ["next", ["^16.3.0"]],
     ["next", ["16.3"]],
     ["next", ["latest"]],
@@ -124,5 +133,101 @@ describe(findReleaseAgeExclusionKeepReason, () => {
         versions: ["16.3.8"],
       })
     ).toBeUndefined();
+  });
+});
+
+describe(isPackageNamePattern, () => {
+  it.each(["@oxlint/binding-*", "@oxlint/*", "@oxlint/binding-*-gnu"])(
+    "accepts %s",
+    (pattern) => {
+      expect(isPackageNamePattern(pattern)).toBeTruthy();
+    }
+  );
+
+  it.each([
+    "@oxlint/binding-linux-x64-gnu",
+    "oxlint-*",
+    "*",
+    "@ox*/binding",
+    "@*/binding",
+    "@oxlint/Binding-*",
+    "!@oxlint/binding-*",
+  ])("rejects %s", (pattern) => {
+    expect(isPackageNamePattern(pattern)).toBeFalsy();
+  });
+});
+
+describe(matchesPackageNamePattern, () => {
+  it.each([
+    ["@oxlint/binding-*", "@oxlint/binding-linux-x64-gnu"],
+    ["@oxlint/*", "@oxlint/plugins"],
+    ["@oxlint/binding-*-gnu", "@oxlint/binding-linux-x64-gnu"],
+    ["@oxlint/*-*-*", "@oxlint/binding-linux-x64-gnu"],
+    ["@oxlint/binding-*", "@oxlint/binding-"],
+  ])("matches %s to %s", (pattern, name) => {
+    expect(matchesPackageNamePattern(pattern, name)).toBeTruthy();
+  });
+
+  it.each([
+    ["@oxlint/binding-*", "@oxlint/plugins"],
+    ["@oxlint/binding-*", "oxlint"],
+    ["@oxlint/binding-*-gnu", "@oxlint/binding-linux-x64-musl"],
+    ["@oxlint/binding-*-binding", "@oxlint/binding"],
+    // The dot is no wildcard.
+    ["@oxlint/binding.*", "@oxlint/binding-linux-x64-gnu"],
+  ])("does not match %s to %s", (pattern, name) => {
+    expect(matchesPackageNamePattern(pattern, name)).toBeFalsy();
+  });
+});
+
+const expired = (availableAt: string) =>
+  ({ action: "expired", availableAt: new Date(availableAt) }) as const;
+
+const waiting = (availableAt: string) =>
+  ({ action: "waiting", availableAt: new Date(availableAt) }) as const;
+
+describe(combineReleaseAgeExclusionVerdicts, () => {
+  it("keeps an entry that matches no package", () => {
+    expect(combineReleaseAgeExclusionVerdicts([])).toStrictEqual({
+      action: "keep",
+      reason: "unmatched",
+    });
+  });
+
+  it("expires an entry once every package has, as late as the last", () => {
+    expect(
+      combineReleaseAgeExclusionVerdicts([
+        expired("2026-12-15T12:25:00.000Z"),
+        expired("2026-12-15T12:26:00.000Z"),
+      ])
+    ).toStrictEqual(expired("2026-12-15T12:26:00.000Z"));
+  });
+
+  it("waits while any package is inside the window", () => {
+    expect(
+      combineReleaseAgeExclusionVerdicts([
+        waiting("2026-12-16T12:00:00.000Z"),
+        expired("2026-12-15T12:26:00.000Z"),
+      ])
+    ).toStrictEqual(waiting("2026-12-16T12:00:00.000Z"));
+  });
+
+  it("cannot judge an entry while a package's version is unknown", () => {
+    expect(
+      combineReleaseAgeExclusionVerdicts([
+        waiting("2026-12-16T12:00:00.000Z"),
+        { action: "unknown", missingVersions: ["1.98.0"] },
+        { action: "unknown", missingVersions: ["1.98.0"] },
+      ])
+    ).toStrictEqual({ action: "unknown", missingVersions: ["1.98.0"] });
+  });
+
+  it("keeps an entry when it has to keep any package", () => {
+    expect(
+      combineReleaseAgeExclusionVerdicts([
+        expired("2026-12-15T12:26:00.000Z"),
+        { action: "keep", reason: "other-registry" },
+      ])
+    ).toStrictEqual({ action: "keep", reason: "other-registry" });
   });
 });
