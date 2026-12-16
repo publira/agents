@@ -100,8 +100,11 @@ export type {
 } from "./release-age-exclusion.ts";
 
 export {
+  combineReleaseAgeExclusionVerdicts,
   evaluateReleaseAgeExclusion,
   findReleaseAgeExclusionKeepReason,
+  isPackageNamePattern,
+  matchesPackageNamePattern,
 } from "./release-age-exclusion.ts";
 
 export type {

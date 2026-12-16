@@ -4,13 +4,17 @@ import {
 } from "@publira/github";
 import type { Octokit } from "@publira/github";
 import {
+  combineReleaseAgeExclusionVerdicts,
   evaluateReleaseAgeExclusion,
   findReleaseAgeExclusionKeepReason,
+  isPackageNamePattern,
+  matchesPackageNamePattern,
 } from "@publira/maintenance-policies";
 import type { ReleaseAgeExclusionVerdict } from "@publira/maintenance-policies";
 import { fetchPublishTimes } from "@publira/npm-registry";
 import type { RegistryOptions } from "@publira/npm-registry";
 import {
+  listLockedPackageVersions,
   parsePackageSelector,
   parseWorkspaceManifest,
   resolvePackageRegistry,
@@ -37,6 +41,11 @@ export interface JudgeReleaseAgeExclusionsOptions {
   manifest: WorkspaceManifest;
   /** The repository's `.npmrc`, which can send a scope to another registry. */
   npmrc: string | undefined;
+  /**
+   * Reads the repository's `pnpm-lock.yaml`, or `undefined` when it has
+   * none. It is read only for an entry that pins versions of a name pattern.
+   */
+  readLockfile: () => Promise<string | undefined>;
   registry?: RegistryOptions;
   now: Date;
 }
@@ -53,11 +62,14 @@ const selectorOf = (selector: string) => {
 /**
  * Judges every `minimumReleaseAgeExclude` entry of a workspace manifest. Only
  * the entries that pin exact versions of packages from the public npm
- * registry are looked up there.
+ * registry are looked up there. An entry that pins versions of a name
+ * pattern, such as `@oxlint/binding-*@1.98.0`, stands for the packages
+ * `pnpm-lock.yaml` lists at those versions, and is judged by all of them.
  */
 export const judgeReleaseAgeExclusions = ({
   manifest,
   npmrc,
+  readLockfile,
   registry,
   now,
 }: JudgeReleaseAgeExclusionsOptions): Promise<ReleaseAgeExclusionReport[]> => {
@@ -74,6 +86,39 @@ export const judgeReleaseAgeExclusions = ({
 
     return publishTimes;
   };
+
+  let lockedVersions: Promise<Map<string, Set<string>>> | undefined;
+
+  const getLockedVersions = () => {
+    lockedVersions ??= readLockfile().then((source) =>
+      source === undefined ? new Map() : listLockedPackageVersions(source)
+    );
+
+    return lockedVersions;
+  };
+
+  const judge = async (name: string, versions: readonly string[]) =>
+    evaluateReleaseAgeExclusion({
+      minimumReleaseAge: manifest.minimumReleaseAge,
+      publishTimes: await getPublishTimes(name),
+      now,
+      versions,
+    });
+
+  // Each package the pattern matches, at the pinned versions the lock file
+  // holds it at.
+  const judgePattern = async (pattern: string, versions: readonly string[]) =>
+    combineReleaseAgeExclusionVerdicts(
+      await Promise.all(
+        [...(await getLockedVersions())].flatMap(([name, locked]) => {
+          const pinned = versions.filter((version) => locked.has(version));
+
+          return matchesPackageNamePattern(pattern, name) && pinned.length > 0
+            ? [judge(name, pinned)]
+            : [];
+        })
+      )
+    );
 
   return Promise.all(
     manifest.minimumReleaseAgeExclude.map(
@@ -92,12 +137,9 @@ export const judgeReleaseAgeExclusions = ({
 
         return {
           selector,
-          verdict: evaluateReleaseAgeExclusion({
-            minimumReleaseAge: manifest.minimumReleaseAge,
-            publishTimes: await getPublishTimes(name),
-            now,
-            versions,
-          }),
+          verdict: isPackageNamePattern(name)
+            ? await judgePattern(name, versions)
+            : await judge(name, versions),
         };
       }
     )
@@ -129,6 +171,13 @@ export const checkReleaseAgeExclusions = async ({
 
   return judgeReleaseAgeExclusions({
     manifest: parseWorkspaceManifest(manifest),
+    readLockfile: () =>
+      readOptionalRepositoryFile(octokit, {
+        path: "pnpm-lock.yaml",
+        owner,
+        ref,
+        repo,
+      }),
     now,
     npmrc,
     registry,

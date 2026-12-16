@@ -10,6 +10,8 @@ export {
   verifyReleaseAgeExclusionRemoval,
 } from "./exclude-removal.ts";
 
+export { listLockedPackageVersions } from "./lockfile.ts";
+
 export type { WorkspaceManifest } from "./manifest.ts";
 
 export {

@@ -33,9 +33,18 @@ minimumReleaseAgeExclude:
 
 const nextPackument = { time: { "16.3.8": "2026-09-30T08:00:00.000Z" } };
 
-const packuments = new Map([
+const oxlintPackument = { time: { "1.98.0": "2026-12-14T12:26:00.000Z" } };
+
+const packuments = new Map<string, { time: Record<string, string> }>([
   ["/@next%2fenv", nextPackument],
   ["/next", nextPackument],
+  ["/oxlint", oxlintPackument],
+  ["/@oxlint%2fplugins", oxlintPackument],
+  ["/@oxlint%2fbinding-darwin-arm64", oxlintPackument],
+  [
+    "/@oxlint%2fbinding-linux-x64-gnu",
+    { time: { "1.98.0": "2026-12-14T12:30:00.000Z" } },
+  ],
 ]);
 
 // Inside the one-day window, and past it.
@@ -58,6 +67,8 @@ interface FakeOptions {
   branchExists?: boolean;
   /** `null` when the repository has no pnpm-workspace.yaml. */
   manifest?: string | null;
+  /** Its pnpm-lock.yaml, if it has one. */
+  lockfile?: string;
   /** The open cleanup pull request's version of the file. */
   openPullRequest?: string;
   /** Its title and body. */
@@ -80,6 +91,7 @@ interface FakeOptions {
 const fake = ({
   branchExists = true,
   manifest = workspaceManifest,
+  lockfile,
   openPullRequest,
   openPullRequestText = { body: "", title: "" },
   aheadBy = 1,
@@ -136,6 +148,10 @@ const fake = ({
         },
       ],
       [`GET ${repository}/contents/.npmrc`, () => fileResponse()],
+      [
+        `GET ${repository}/contents/pnpm-lock.yaml`,
+        () => fileResponse(lockfile),
+      ],
       [
         `GET ${repository}/pulls`,
         () => {
@@ -244,6 +260,14 @@ const fake = ({
       return fetchImpl.mock.calls.map(
         ([input]) => new URL(String(input)).pathname
       );
+    },
+    /** The refs each path was read at, in order. */
+    get refs() {
+      return fetchImpl.mock.calls.map(([input]) => {
+        const url = new URL(String(input));
+
+        return `${url.pathname}?ref=${url.searchParams.get("ref") ?? ""}`;
+      });
     },
     writes,
   };
@@ -395,6 +419,158 @@ describe(removeExpiredReleaseAgeExclusions, () => {
     expect(pullRequest.body).toContain("(1440 minutes)");
     expect(pullRequest.body).toContain("no model was involved");
     expect(pullRequest.body).not.toContain("Assisted-by");
+  });
+
+  describe("an entry that pins versions of a name pattern", () => {
+    // Cut down from the pnpm-workspace.yaml of publira/publira.
+    const oxlintManifest = `minimumReleaseAgeExclude:
+  - "@publira/*"
+  # oxlint 1.98.0 fixes a crash in JS plugins. Drop these three entries with
+  # the next oxlint update.
+  - "@oxlint/binding-*@1.98.0"
+  - "@oxlint/plugins@1.98.0"
+  - oxlint@1.98.0
+`;
+
+    const oxlintLockfile = `lockfileVersion: '9.0'
+
+packages:
+
+  '@oxlint/binding-darwin-arm64@1.98.0':
+    resolution: {integrity: sha512-a}
+
+  '@oxlint/binding-linux-x64-gnu@1.98.0':
+    resolution: {integrity: sha512-b}
+
+  '@oxlint/plugins@1.98.0':
+    resolution: {integrity: sha512-c}
+
+  oxlint@1.98.0:
+    resolution: {integrity: sha512-d}
+`;
+
+    // The last binding leaves the one-day window at 12:30.
+    const BEFORE_BINDINGS = new Date("2026-12-15T12:28:00.000Z");
+    const AFTER_BINDINGS = new Date("2026-12-15T12:31:00.000Z");
+
+    it("removes it with the entries that came with it", async () => {
+      const github = fake({
+        lockfile: oxlintLockfile,
+        manifest: oxlintManifest,
+      });
+
+      const result = await removeExpiredReleaseAgeExclusions({
+        ...github.options,
+        editor: neverCalled,
+        now: AFTER_BINDINGS,
+      });
+
+      expect(result).toMatchObject({
+        editedBy: "rules",
+        expired: [
+          {
+            availableAt: new Date("2026-12-15T12:30:00.000Z"),
+            selector: "@oxlint/binding-*@1.98.0",
+          },
+          {
+            availableAt: new Date("2026-12-15T12:26:00.000Z"),
+            selector: "@oxlint/plugins@1.98.0",
+          },
+          {
+            availableAt: new Date("2026-12-15T12:26:00.000Z"),
+            selector: "oxlint@1.98.0",
+          },
+        ],
+        status: "pull-request",
+      });
+      expect(github.writes[0]?.body).toMatchObject({
+        tree: [
+          {
+            content: 'minimumReleaseAgeExclude:\n  - "@publira/*"\n',
+            path: "pnpm-workspace.yaml",
+          },
+        ],
+      });
+      expect(github.refs).toContain(
+        `${repository}/contents/pnpm-lock.yaml?ref=base`
+      );
+
+      const pullRequest = pullRequestSchema.parse(github.writes[3]?.body);
+      expect(pullRequest.body).toContain(
+        "| `@oxlint/binding-*@1.98.0` | 2026-12-15T12:30:00.000Z |"
+      );
+      expect(pullRequest.body).toContain(
+        "stands for the packages `pnpm-lock.yaml` lists"
+      );
+    });
+
+    it("waits while a package it matches is inside the window", async () => {
+      const github = fake({
+        lockfile: oxlintLockfile,
+        manifest: oxlintManifest,
+      });
+
+      // The comment above the entries speaks of all three, so the rules
+      // leave the lines to delete to a model.
+      const editor = vi.fn<ExclusionEditor>(() =>
+        Promise.resolve({ lineNumbers: [6, 7], model: MODEL })
+      );
+
+      const result = await removeExpiredReleaseAgeExclusions({
+        ...github.options,
+        editor,
+        now: BEFORE_BINDINGS,
+      });
+
+      expect(result).toMatchObject({
+        expired: [
+          { selector: "@oxlint/plugins@1.98.0" },
+          { selector: "oxlint@1.98.0" },
+        ],
+      });
+      expect(editor.mock.calls[0]?.[0].selectors).toStrictEqual([
+        "@oxlint/plugins@1.98.0",
+        "oxlint@1.98.0",
+      ]);
+    });
+
+    it.each([
+      ["matches no package in the lock file", "lockfileVersion: '9.0'\n"],
+      ["is in a repository without a lock file", undefined],
+    ])("keeps it when it %s", async (_, lockfile) => {
+      const github = fake({
+        manifest: 'minimumReleaseAgeExclude:\n  - "@oxlint/binding-*@1.98.0"\n',
+        lockfile,
+      });
+
+      await expect(
+        removeExpiredReleaseAgeExclusions({
+          ...github.options,
+          now: AFTER_BINDINGS,
+        })
+      ).resolves.toStrictEqual({
+        reports: [
+          {
+            selector: "@oxlint/binding-*@1.98.0",
+            verdict: { action: "keep", reason: "unmatched" },
+          },
+        ],
+        status: "nothing-expired",
+      });
+    });
+
+    it("reads no lock file when no entry needs it", async () => {
+      const github = fake({ lockfile: oxlintLockfile });
+
+      await removeExpiredReleaseAgeExclusions({
+        ...github.options,
+        now: AFTER_EXPIRY,
+      });
+
+      expect(github.paths).not.toContain(
+        `${repository}/contents/pnpm-lock.yaml`
+      );
+    });
   });
 
   it("leaves an open pull request that already holds the cleanup", async () => {

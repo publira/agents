@@ -1,4 +1,5 @@
 import type { Octokit } from "@octokit/rest";
+import { z } from "zod";
 
 import { requestFailure } from "./request-error.ts";
 
@@ -28,14 +29,23 @@ export const readRepositoryFile = async (
     throw new Error(`${location} is not a file`);
   }
 
-  // The contents API leaves `content` empty for a file over 1 MB.
-  if (data.encoding !== "base64") {
-    throw new Error(
-      `${location} is too large to read through the contents API`
-    );
+  if (data.encoding === "base64") {
+    return Buffer.from(data.content, "base64").toString("utf-8");
   }
 
-  return Buffer.from(data.content, "base64").toString("utf-8");
+  // The contents API leaves `content` empty for a file over 1 MB, and the
+  // raw media type returns it whole, up to 100 MB.
+  const raw = await octokit.rest.repos.getContent({
+    mediaType: { format: "raw" },
+    owner,
+    path,
+    ref,
+    repo,
+  });
+
+  return z
+    .string({ error: `${location} did not come back as text` })
+    .parse(raw.data);
 };
 
 /**
