@@ -165,11 +165,20 @@ describe("issues", () => {
         owner: "publira",
         repo: "publira",
       });
-      expect(close).not.toHaveBeenCalled();
+      // A status write reopens a parent closed in the meantime.
+      expect(close).toHaveBeenCalledWith({
+        author: BOT,
+        dryRun: true,
+        issueNumber: 3408,
+        octokit: repositoryOctokit,
+        owner: "publira",
+        repo: "publira",
+      });
       expect(context.log).toHaveBeenCalledWith(
         "info",
         "Parent issue evaluated",
         expect.objectContaining({
+          closeStatus: "left",
           issue: 3408,
           job: "start-parent-issue",
           modelInvoked: false,
@@ -276,7 +285,7 @@ describe("sub_issues", () => {
   });
 
   it("starts a parent that got a sub-issue already started", async () => {
-    const { close, start, context, handlers } = setup();
+    const { start, context, handlers } = setup();
 
     await handlers.sub_issues(
       delivery("sub_issues", {
@@ -295,7 +304,27 @@ describe("sub_issues", () => {
         repo: "agents",
       })
     );
+  });
+
+  it("does not evaluate the close again for a parent it left", async () => {
+    const { close, start, context, handlers } = setup();
+    start.mockResolvedValue({ reason: "it is closed", status: "left" });
+
+    await handlers.sub_issues(
+      delivery("sub_issues", {
+        action: "sub_issue_added",
+        parent_issue: issue("agents", 51),
+        sub_issue: issue("agents", 52, "started"),
+      }),
+      context
+    );
+
     expect(close).not.toHaveBeenCalled();
+    expect(context.log).toHaveBeenCalledWith(
+      "info",
+      "Parent issue evaluated",
+      expect.not.objectContaining({ closeStatus: expect.anything() })
+    );
   });
 
   it.each([

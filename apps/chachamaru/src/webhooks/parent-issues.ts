@@ -112,10 +112,27 @@ export const createParentIssueHandlers = ({
 
   const startJob: ParentIssueJob = {
     name: "start-parent-issue",
-    run: async ({ octokit, parent, dryRun }) =>
-      summarizeStartParentIssueResult(
-        await start({ ...parent, dryRun, octokit })
-      ),
+    run: async ({ app, octokit, parent, dryRun }) => {
+      const result = await start({ ...parent, dryRun, octokit });
+
+      if (result.status !== "started") {
+        return summarizeStartParentIssueResult(result);
+      }
+
+      // The status write reopens a parent that a concurrent delivery closed
+      // since the start read it, so the close is evaluated again.
+      const closed = await close({
+        ...parent,
+        author: await app.getBotLogin(),
+        dryRun,
+        octokit,
+      });
+
+      return {
+        ...summarizeStartParentIssueResult(result),
+        closeStatus: closed.status,
+      };
+    },
   };
 
   /** The job an `issues` event calls for, if any. */

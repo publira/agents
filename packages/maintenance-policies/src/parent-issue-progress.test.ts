@@ -6,8 +6,16 @@ import {
   isParentIssueStartable,
 } from "./parent-issue-progress.ts";
 
-const withCategory = (category: string) => ({ status: { category } });
-const none = { status: null };
+// A sub-issue in a status of the category, closed by the statuses that
+// close an issue.
+const withCategory = (category: string) => ({
+  state: ["completed", "duplicate", "not_planned"].includes(category)
+    ? "closed"
+    : "open",
+  status: { category },
+});
+
+const none = { state: "open", status: null };
 
 describe(evaluateParentIssueProgress, () => {
   it.each([
@@ -63,9 +71,22 @@ describe(evaluateParentIssueProgress, () => {
       {
         state: "open",
         status: { category: "backlog" },
-        subIssues: [withCategory("not_planned"), withCategory("duplicate")],
+        subIssues: [
+          withCategory("not_planned"),
+          withCategory("duplicate"),
+          withCategory("planned"),
+        ],
       },
-      "none of its 2 sub-issues is started",
+      "none of its 3 sub-issues is started",
+    ],
+    [
+      "an issue whose sub-issues are all closed, which closes it instead",
+      {
+        state: "open",
+        status: { category: "backlog" },
+        subIssues: [withCategory("completed"), withCategory("not_planned")],
+      },
+      "all of its sub-issues are closed",
     ],
   ])("leaves %s", (_, input, reason) => {
     expect(evaluateParentIssueProgress(input)).toStrictEqual({

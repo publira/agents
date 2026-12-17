@@ -29,6 +29,7 @@ export interface StartParentIssueOptions {
 // Octokit's types do not carry issue statuses yet, which are in public
 // preview.
 const withStatus = z.object({
+  state: z.string(),
   status: z
     .object({ category: z.string() })
     .nullish()
@@ -38,6 +39,11 @@ const withStatus = z.object({
 /**
  * Moves an issue to In progress when `evaluateParentIssueProgress` finds one
  * of its sub-issues started. No model is asked.
+ *
+ * Setting an open status reopens a closed issue, and GitHub cannot make the
+ * write conditional on the issue still being open, so a close of the parent
+ * that runs between this read and this write is undone. The caller evaluates
+ * the close again after a start.
  *
  * An issue that has left the backlog is left as it is, so a redelivered event
  * changes nothing. The bot's own change of a parent's status is delivered as
@@ -52,11 +58,11 @@ export const startParentIssue = async ({
 }: StartParentIssueOptions): Promise<StartParentIssueResult> => {
   const issue = { issue_number: issueNumber, owner, repo };
   const { data } = await octokit.rest.issues.get(issue);
-  const { status } = withStatus.parse(data);
+  const { state, status } = withStatus.parse(data);
 
   // Listed only for an issue that can be started, whose verdict depends on
   // them.
-  const listed = isParentIssueStartable({ state: data.state, status })
+  const listed = isParentIssueStartable({ state, status })
     ? await octokit.paginate(octokit.rest.issues.listSubIssues, {
         ...issue,
         per_page: 100,
@@ -65,11 +71,7 @@ export const startParentIssue = async ({
 
   const subIssues = listed.map((subIssue) => withStatus.parse(subIssue));
 
-  const verdict = evaluateParentIssueProgress({
-    state: data.state,
-    status,
-    subIssues,
-  });
+  const verdict = evaluateParentIssueProgress({ state, status, subIssues });
 
   if (verdict.action === "leave") {
     return { reason: verdict.reason, status: "left" };

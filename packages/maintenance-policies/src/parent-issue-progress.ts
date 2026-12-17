@@ -11,10 +11,10 @@ export interface ParentIssueProgressInput {
   state: string;
   status: IssueStatus;
   /**
-   * The statuses of all of its sub-issues, in any repository. Not read once
-   * the parent has left the backlog.
+   * The states and statuses of all of its sub-issues, in any repository. Not
+   * read once the parent has left the backlog.
    */
-  subIssues: readonly { status: IssueStatus }[];
+  subIssues: readonly { state: string; status: IssueStatus }[];
 }
 
 export type ParentIssueProgressVerdict =
@@ -52,7 +52,7 @@ const leave = (reason: string): ParentIssueProgressVerdict => ({
 /**
  * Decides whether an issue is started because one of its sub-issues is: it is
  * moved to In progress while it is open and not started, and any of its
- * sub-issues is started or done. A sub-issue closed as not planned or as a
+ * sub-issues is started or done, as long as one of them is still open. A sub-issue closed as not planned or as a
  * duplicate did no work toward the parent, and does not count.
  *
  * A parent only moves forward: one already In progress or In review, or
@@ -73,6 +73,12 @@ export const evaluateParentIssueProgress = ({
 
   if (subIssues.length === 0) {
     return leave("it has no sub-issues");
+  }
+
+  // Closing it is `evaluateParentIssue`'s decision, and a status write
+  // racing that close would reopen it.
+  if (subIssues.every((subIssue) => subIssue.state !== "open")) {
+    return leave("all of its sub-issues are closed");
   }
 
   if (!subIssues.some((subIssue) => isIssueStarted(subIssue.status))) {

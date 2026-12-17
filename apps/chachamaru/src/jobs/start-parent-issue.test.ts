@@ -21,7 +21,10 @@ interface Scenario {
   state?: string;
   /** The parent's status, `null` for none. */
   parentStatus?: ReturnType<typeof status> | null;
-  subIssues?: readonly { status: ReturnType<typeof status> | null }[];
+  subIssues?: readonly {
+    state: string;
+    status: ReturnType<typeof status> | null;
+  }[];
   /** The status GitHub reports after the update, `null` when it ignored it. */
   savedStatus?: ReturnType<typeof status> | null;
 }
@@ -32,8 +35,8 @@ const fakeGitHub = ({
   state = "open",
   parentStatus = BACKLOG,
   subIssues = [
-    { status: status("Todo", "planned") },
-    { status: status("In review", "started") },
+    { state: "open", status: status("Todo", "planned") },
+    { state: "open", status: status("In review", "started") },
   ],
   savedStatus = IN_PROGRESS,
 }: Scenario = {}) => {
@@ -117,13 +120,30 @@ describe(startParentIssue, () => {
 
   it("leaves an issue whose sub-issues are not started", async () => {
     const github = fakeGitHub({
-      subIssues: [{ status: status("Not planned", "not_planned") }],
+      subIssues: [
+        { state: "closed", status: status("Not planned", "not_planned") },
+        { state: "open", status: null },
+      ],
     });
 
     await expect(
       startParentIssue({ ...options, octokit: github.octokit })
     ).resolves.toStrictEqual({
-      reason: "none of its 1 sub-issues is started",
+      reason: "none of its 2 sub-issues is started",
+      status: "left",
+    });
+    expect(github.writes).toStrictEqual([]);
+  });
+
+  it("leaves an issue whose sub-issues are all closed to the close", async () => {
+    const github = fakeGitHub({
+      subIssues: [{ state: "closed", status: status("Done", "completed") }],
+    });
+
+    await expect(
+      startParentIssue({ ...options, octokit: github.octokit })
+    ).resolves.toStrictEqual({
+      reason: "all of its sub-issues are closed",
       status: "left",
     });
     expect(github.writes).toStrictEqual([]);
