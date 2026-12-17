@@ -15,7 +15,7 @@
   "devDependencies": {
     "eslint-plugin-github": "6.1.2",
     "eslint-plugin-sonarjs": "4.2.3",
-    "lefthook": "2.3.2",
+    "lefthook": "2.3.3",
     "oxfmt": "0.82.0",
     "oxlint": "1.97.0",
     "turbo": "2.11.14",
