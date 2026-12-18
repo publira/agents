@@ -43,7 +43,7 @@ const withStatus = z.object({
  * Setting an open status reopens a closed issue, and GitHub cannot make the
  * write conditional on the issue still being open, so a close of the parent
  * that runs between this read and this write is undone. The caller evaluates
- * the close again after a start.
+ * the close again after every start.
  *
  * An issue that has left the backlog is left as it is, so a redelivered event
  * changes nothing. The bot's own change of a parent's status is delivered as

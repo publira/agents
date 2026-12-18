@@ -115,12 +115,11 @@ export const createParentIssueHandlers = ({
     run: async ({ app, octokit, parent, dryRun }) => {
       const result = await start({ ...parent, dryRun, octokit });
 
-      if (result.status !== "started") {
-        return summarizeStartParentIssueResult(result);
-      }
-
       // The status write reopens a parent that a concurrent delivery closed
-      // since the start read it, so the close is evaluated again.
+      // since the start read it, so the close is evaluated again. It is
+      // evaluated whatever the start did, so that a redelivery, which finds
+      // the parent already started, still closes one that a failed
+      // evaluation left reopened.
       const closed = await close({
         ...parent,
         author: await app.getBotLogin(),

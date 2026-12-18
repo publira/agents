@@ -306,7 +306,7 @@ describe("sub_issues", () => {
     );
   });
 
-  it("does not evaluate the close again for a parent it left", async () => {
+  it("evaluates the close again for a parent it left", async () => {
     const { close, start, context, handlers } = setup();
     start.mockResolvedValue({ reason: "it is closed", status: "left" });
 
@@ -319,11 +319,15 @@ describe("sub_issues", () => {
       context
     );
 
-    expect(close).not.toHaveBeenCalled();
+    // A redelivery finds the parent already started, and still has to close
+    // one that a failed evaluation left reopened.
+    expect(close).toHaveBeenCalledWith(
+      expect.objectContaining({ issueNumber: 51, owner: "publira" })
+    );
     expect(context.log).toHaveBeenCalledWith(
       "info",
       "Parent issue evaluated",
-      expect.not.objectContaining({ closeStatus: expect.anything() })
+      expect.objectContaining({ closeStatus: "left", status: "left" })
     );
   });
 
