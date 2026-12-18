@@ -93,6 +93,18 @@ export type {
 export { evaluateParentIssue } from "./parent-issue-completion.ts";
 
 export type {
+  IssueStatus,
+  ParentIssueProgressInput,
+  ParentIssueProgressVerdict,
+} from "./parent-issue-progress.ts";
+
+export {
+  evaluateParentIssueProgress,
+  isIssueStarted,
+  isParentIssueStartable,
+} from "./parent-issue-progress.ts";
+
+export type {
   ReleaseAgeExclusionInput,
   ReleaseAgeExclusionKeepReason,
   ReleaseAgeExclusionTarget,
