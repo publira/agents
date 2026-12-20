@@ -252,8 +252,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/pnpm-workspace
       '@vercel/sandbox':
-        specifier: 5.3.1
-        version: 5.3.1
+        specifier: 5.4.0
+        version: 5.4.0
       ai:
         specifier: 7.1.9
         version: 7.1.9(zod@4.6.7)
@@ -1511,8 +1511,8 @@ packages:
     resolution: {integrity: sha512-xO3ya5a7JiX5YxKbt36U1l5tEEvAEqTLjz6xwpugo17EBEU3lStln3BUG1+RYVIbGWgpS96nGLM+XGdAfcnDLw==}
     engines: {node: '>= 22'}
 
-  '@vercel/sandbox@5.3.1':
-    resolution: {integrity: sha512-+j88j7bSqchmboA2wpphDPpkrGJ3pJvNQJBS5e/AIkLIKqo74Tb9Y6Fpi6Tq1FvoIdRudzCv3y2jkRJkAZP5YA==}
+  '@vercel/sandbox@5.4.0':
+    resolution: {integrity: sha512-FVRTA2I6hqnnqEn6IKnvvg21948hGlP6MBPB4ieVvbpmkrF9+Z177Ezh/p2CJLQx8CupYWT3ZmtrR/AhB1Y2vg==}
     engines: {node: '>=22.19.0'}
 
   '@vitest/mocker@5.1.2':
@@ -4493,7 +4493,7 @@ snapshots:
       '@vercel/cli-config': 0.5.1
       '@vercel/cli-exec': 2.0.0
 
-  '@vercel/sandbox@5.3.1':
+  '@vercel/sandbox@5.4.0':
     dependencies:
       '@vercel/detect-agent': 1.2.7
       '@vercel/drives': 1.2.5
