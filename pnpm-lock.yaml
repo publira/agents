@@ -258,8 +258,8 @@ importers:
         specifier: 7.1.14
         version: 7.1.14(zod@4.6.7)
       eve:
-        specifier: 1.18.0
-        version: 1.18.0(ai@7.1.14(zod@4.6.7))(vite@8.4.2(@types/node@26.6.12)(yaml@2.9.1))
+        specifier: 1.20.0
+        version: 1.20.0(ai@7.1.14(zod@4.6.7))(vite@8.4.2(@types/node@26.6.12)(yaml@2.9.1))
       zod:
         specifier: 'catalog:'
         version: 4.6.7
@@ -2084,8 +2084,8 @@ packages:
     resolution: {integrity: sha512-kVscqXk4OCp68SZ0dkgEKVi6/8ij300KBWTJq32P/dYeWTSwK41WyTxalN1eRmA5Z9UU/LX9D7FWSmV9SAYx6g==}
     engines: {node: '>=0.10.0'}
 
-  eve@1.18.0:
-    resolution: {integrity: sha512-cqkOuUbSw+QbCXm1YzMsXRohxcxRE9N3xgWO16fq8Ca8ux0pZRpqkRUJXrHJ2GnlWH/DYPYfZ7xqT3IOhSMuYQ==}
+  eve@1.20.0:
+    resolution: {integrity: sha512-Y5xBLdBYuVe3TK3pPJde95vvdWx2nVzAktVMUQnh9BD5PIC63ka5qFuzB+P4KXqGaHvA0JIdfdqsjSpiiWjL3g==}
     engines: {node: '>=24'}
     hasBin: true
     peerDependencies:
@@ -5197,7 +5197,7 @@ snapshots:
 
   esutils@2.0.3: {}
 
-  eve@1.18.0(ai@7.1.14(zod@4.6.7))(vite@8.4.2(@types/node@26.6.12)(yaml@2.9.1)):
+  eve@1.20.0(ai@7.1.14(zod@4.6.7))(vite@8.4.2(@types/node@26.6.12)(yaml@2.9.1)):
     dependencies:
       ai: 7.1.14(zod@4.6.7)
       nitro: 3.0.261103-rc
