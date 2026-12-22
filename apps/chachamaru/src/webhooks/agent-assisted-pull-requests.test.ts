@@ -3,20 +3,49 @@ import type { GitHubApp, WebhookDelivery } from "@publira/github";
 import { describe, expect, it, vi } from "vitest";
 
 import type { labelAgentAssistedPullRequest } from "#jobs/label-agent-assisted-pull-request.ts";
+import type { readAgentAssistedPullRequest } from "#jobs/read-agent-assisted-pull-request.ts";
+import type { reviewAgentDisclosures } from "#jobs/review-agent-disclosures.ts";
 import type { Log } from "#runtime/log.ts";
 
 import { createAgentAssistedPullRequestHandlers } from "./agent-assisted-pull-requests.ts";
 
 const octokit = createGitHubClient();
+const BOT = "chachamaru-bot[bot]";
+
+const pullRequest = {
+  author: "ykzts",
+  body: "",
+  commitCount: 0,
+  commits: [],
+  draft: false,
+  headSha: "head",
+  labels: [],
+  open: true,
+};
+
+const forbidden = () =>
+  Promise.reject(Object.assign(new Error("Forbidden"), { status: 403 }));
 
 const setup = ({
   dryRun = false,
   label = vi.fn<typeof labelAgentAssistedPullRequest>(() =>
     Promise.resolve({ commits: 2, status: "added" })
   ),
+  read = vi.fn<typeof readAgentAssistedPullRequest>(() =>
+    Promise.resolve(pullRequest)
+  ),
+  review = vi.fn<typeof reviewAgentDisclosures>(() =>
+    Promise.resolve({
+      commits: 2,
+      headSha: "head",
+      reason: "1 missing",
+      reviews: [5],
+      status: "requested",
+    })
+  ),
 } = {}) => {
   const app: GitHubApp = {
-    getBotLogin: () => Promise.reject(new Error("unused")),
+    getBotLogin: () => Promise.resolve(BOT),
     getInstallationOctokit: () => Promise.resolve(octokit),
     getRepositoryOctokit: () => Promise.reject(new Error("unused")),
     octokit: createGitHubClient(),
@@ -26,77 +55,122 @@ const setup = ({
     context: { app, deadline: 0, log: vi.fn<Log>() },
     handlers: createAgentAssistedPullRequestHandlers({
       label,
+      read,
+      review,
       readSettings: () => ({ dryRun, renovateAutoMerge: false }),
     }),
     label,
+    read,
+    review,
   };
 };
 
-const delivery = (action: string): WebhookDelivery => ({
+type Changes = Partial<Record<"body" | "title", { from: string }>>;
+
+const delivery = (action: string, changes?: Changes): WebhookDelivery => ({
   id: "delivery-1",
   name: "pull_request",
   payload: {
     action,
+    changes,
     installation: { id: 42 },
     pull_request: { draft: false, labels: [], number: 70 },
     repository: { name: "agents", owner: { login: "publira" } },
   },
 });
 
+const fields = {
+  dryRun: true,
+  installation: 42,
+  modelInvoked: false,
+  owner: "publira",
+  pullRequest: 70,
+  repo: "agents",
+};
+
 describe(createAgentAssistedPullRequestHandlers, () => {
   it.each(["opened", "ready_for_review", "synchronize"])(
-    "evaluates a pull request on %s",
+    "labels and reviews a pull request from one read on %s",
     async (action) => {
-      const { context, handlers, label } = setup({ dryRun: true });
+      const { context, handlers, label, read, review } = setup({
+        dryRun: true,
+      });
 
       await handlers.pull_request(delivery(action), context);
 
-      expect(label).toHaveBeenCalledWith({
+      const options = {
         octokit,
+        pullRequest,
         dryRun: true,
         owner: "publira",
         pullNumber: 70,
         repo: "agents",
-      });
+      };
+
+      expect(read).toHaveBeenCalledOnce();
+      expect(label).toHaveBeenCalledWith(options);
+      expect(review).toHaveBeenCalledWith({ ...options, reviewer: BOT });
       expect(context.log).toHaveBeenCalledWith(
         "info",
         "Agent assistance label evaluated",
         {
+          ...fields,
           commits: 2,
-          dryRun: true,
-          installation: 42,
           job: "label-agent-assisted-pull-request",
-          modelInvoked: false,
-          owner: "publira",
-          pullRequest: 70,
           reason: undefined,
-          repo: "agents",
           status: "added",
+        }
+      );
+      expect(context.log).toHaveBeenCalledWith(
+        "info",
+        "Agent disclosures evaluated",
+        {
+          ...fields,
+          commits: 2,
+          headSha: "head",
+          job: "review-agent-disclosures",
+          reason: "1 missing",
+          reviews: ["5"],
+          status: "requested",
         }
       );
     }
   );
 
-  it.each(["closed", "edited", "labeled", "reopened"])(
-    "leaves a pull request alone on %s",
-    async (action) => {
-      const { context, handlers, label } = setup();
+  it.each<[string, Changes | undefined]>([
+    ["reopened", undefined],
+    ["edited", { body: { from: "Old." } }],
+  ])("only reviews a pull request on %s", async (action, changes) => {
+    const { context, handlers, label, review } = setup();
 
-      await handlers.pull_request(delivery(action), context);
+    await handlers.pull_request(delivery(action, changes), context);
 
-      expect(label).not.toHaveBeenCalled();
-    }
-  );
+    expect(label).not.toHaveBeenCalled();
+    expect(review).toHaveBeenCalledOnce();
+  });
 
-  it("logs a failed evaluation", async () => {
-    const { context, handlers } = setup({
-      label: vi.fn<typeof labelAgentAssistedPullRequest>(() =>
-        Promise.reject(Object.assign(new Error("Forbidden"), { status: 403 }))
-      ),
+  it.each<[string, Changes | undefined]>([
+    ["closed", undefined],
+    ["labeled", undefined],
+    ["edited", { title: { from: "Old" } }],
+  ])("leaves a pull request alone on %s with %o", async (action, changes) => {
+    const { context, handlers, label, read, review } = setup();
+
+    await handlers.pull_request(delivery(action, changes), context);
+
+    expect(read).not.toHaveBeenCalled();
+    expect(label).not.toHaveBeenCalled();
+    expect(review).not.toHaveBeenCalled();
+  });
+
+  it("logs a failed label and still reviews", async () => {
+    const { context, handlers, review } = setup({
+      label: vi.fn<typeof labelAgentAssistedPullRequest>(forbidden),
     });
 
     await handlers.pull_request(delivery("synchronize"), context);
 
+    expect(review).toHaveBeenCalledOnce();
     expect(context.log).toHaveBeenCalledWith(
       "error",
       "Agent assistance label evaluation failed",
@@ -107,5 +181,19 @@ describe(createAgentAssistedPullRequestHandlers, () => {
         status: 403,
       })
     );
+  });
+
+  it("logs a failed read for both jobs", async () => {
+    const { context, handlers, read } = setup({
+      read: vi.fn<typeof readAgentAssistedPullRequest>(forbidden),
+    });
+
+    await handlers.pull_request(delivery("opened"), context);
+
+    expect(read).toHaveBeenCalledOnce();
+    expect(context.log.mock.calls.map(([, message]) => message)).toStrictEqual([
+      "Agent assistance label evaluation failed",
+      "Agent disclosures evaluation failed",
+    ]);
   });
 });

@@ -1,16 +1,26 @@
+import type { Octokit } from "@publira/github";
 import { z } from "zod";
 
 import {
   labelAgentAssistedPullRequest,
   summarizeLabelAgentAssistedPullRequestResult,
 } from "#jobs/label-agent-assisted-pull-request.ts";
+import { readAgentAssistedPullRequest } from "#jobs/read-agent-assisted-pull-request.ts";
+import type { AgentAssistedPullRequest } from "#jobs/read-agent-assisted-pull-request.ts";
+import {
+  reviewAgentDisclosures,
+  summarizeReviewAgentDisclosuresResult,
+} from "#jobs/review-agent-disclosures.ts";
 import { loggableFailure, withFields } from "#runtime/log.ts";
+import type { LogFields } from "#runtime/log.ts";
 import { readSettings } from "#runtime/settings.ts";
 
 import type { WebhookHandler } from "./receive-webhook.ts";
 
 const pullRequestEvent = z.object({
   action: z.string(),
+  // Only on `edited`: what the edit changed.
+  changes: z.object({ body: z.unknown().optional() }).optional(),
   installation: z.object({ id: z.number() }),
   pull_request: z.object({ number: z.number() }),
   repository: z.object({
@@ -20,27 +30,38 @@ const pullRequestEvent = z.object({
 });
 
 // The actions after which the commits or the draft state may have changed.
-// The job reads whether the pull request is a draft, and leaves one alone.
-const EVALUATED_ACTIONS = new Set([
-  "opened",
-  "ready_for_review",
-  "synchronize",
-]);
+// The jobs read whether the pull request is a draft, and leave one alone.
+const LABELLED_ACTIONS = new Set(["opened", "ready_for_review", "synchronize"]);
+
+const isReviewed = ({
+  action,
+  changes,
+}: z.infer<typeof pullRequestEvent>): boolean =>
+  LABELLED_ACTIONS.has(action) ||
+  action === "reopened" ||
+  (action === "edited" && changes?.body !== undefined);
 
 export interface AgentAssistedPullRequestHandlerOptions {
   label: typeof labelAgentAssistedPullRequest;
+  read: typeof readAgentAssistedPullRequest;
+  review: typeof reviewAgentDisclosures;
   /** Reads the settings for each delivery. */
   readSettings: typeof readSettings;
 }
 
 /**
- * The handler that labels a pull request `ai-assisted` when its commits
- * disclose an agent, and takes the label off when they no longer do, by
- * event name. Tests replace the job.
+ * The handler for the pull requests whose commits disclose an agent, by event
+ * name. It labels one `ai-assisted`, and takes the label off when its commits
+ * no longer disclose an agent. Then it requests changes while the body does
+ * not end with the disclosures of the commits. Both jobs decide from one read
+ * of the pull request, and each runs whether or not the other fails. Tests
+ * replace the jobs.
  */
 export const createAgentAssistedPullRequestHandlers = ({
   label = labelAgentAssistedPullRequest,
-  readSettings: read = readSettings,
+  read = readAgentAssistedPullRequest,
+  review = reviewAgentDisclosures,
+  readSettings: readCurrentSettings = readSettings,
 }: Partial<AgentAssistedPullRequestHandlerOptions> = {}): Record<
   "pull_request",
   WebhookHandler
@@ -48,11 +69,11 @@ export const createAgentAssistedPullRequestHandlers = ({
   async pull_request(delivery, { app, log }) {
     const payload = pullRequestEvent.parse(delivery.payload);
 
-    if (!EVALUATED_ACTIONS.has(payload.action)) {
+    if (!isReviewed(payload)) {
       return;
     }
 
-    const { dryRun } = read(log);
+    const { dryRun } = readCurrentSettings(log);
 
     const location = {
       owner: payload.repository.owner.login,
@@ -60,32 +81,65 @@ export const createAgentAssistedPullRequestHandlers = ({
       repo: payload.repository.name,
     };
 
-    const jobLog = withFields(log, {
-      dryRun,
-      installation: payload.installation.id,
-      job: "label-agent-assisted-pull-request",
-      owner: location.owner,
-      pullRequest: location.pullNumber,
-      repo: location.repo,
-    });
+    const readShared = async () => {
+      const octokit = await app.getInstallationOctokit(payload.installation.id);
 
-    try {
-      const result = await label({
-        ...location,
+      return { octokit, pullRequest: await read(octokit, location) };
+    };
+
+    let shared: ReturnType<typeof readShared> | undefined;
+
+    const run = async (
+      job: string,
+      subject: string,
+      evaluate: (context: {
+        octokit: Octokit;
+        pullRequest: AgentAssistedPullRequest;
+      }) => Promise<LogFields>
+    ) => {
+      const jobLog = withFields(log, {
         dryRun,
-        octokit: await app.getInstallationOctokit(payload.installation.id),
+        job,
+        installation: payload.installation.id,
+        owner: location.owner,
+        pullRequest: location.pullNumber,
+        repo: location.repo,
       });
 
-      jobLog(
-        "info",
-        "Agent assistance label evaluated",
-        summarizeLabelAgentAssistedPullRequestResult(result)
+      try {
+        shared ??= readShared();
+        jobLog("info", `${subject} evaluated`, await evaluate(await shared));
+      } catch (error) {
+        jobLog("error", `${subject} evaluation failed`, {
+          ...loggableFailure.safeParse(error).data,
+          modelInvoked: false,
+        });
+      }
+    };
+
+    if (LABELLED_ACTIONS.has(payload.action)) {
+      await run(
+        "label-agent-assisted-pull-request",
+        "Agent assistance label",
+        async (context) =>
+          summarizeLabelAgentAssistedPullRequestResult(
+            await label({ ...location, ...context, dryRun })
+          )
       );
-    } catch (error) {
-      jobLog("error", "Agent assistance label evaluation failed", {
-        ...loggableFailure.safeParse(error).data,
-        modelInvoked: false,
-      });
     }
+
+    await run(
+      "review-agent-disclosures",
+      "Agent disclosures",
+      async (context) =>
+        summarizeReviewAgentDisclosuresResult(
+          await review({
+            ...location,
+            ...context,
+            dryRun,
+            reviewer: await app.getBotLogin(),
+          })
+        )
+    );
   },
 });
