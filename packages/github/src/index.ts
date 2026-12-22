@@ -127,11 +127,17 @@ export { parseRepositoryName } from "./repository-name.ts";
 export type {
   EnsureReviewOptions,
   EnsureReviewResult,
+  MarkedReviewsOptions,
   MinimizeOutdatedReviewsOptions,
   ReviewEvent,
 } from "./review.ts";
 
-export { ensureReview, minimizeOutdatedReviews } from "./review.ts";
+export {
+  dismissReview,
+  ensureReview,
+  listStandingChangeRequests,
+  minimizeOutdatedReviews,
+} from "./review.ts";
 
 export type { TagLocation } from "./tag.ts";
 

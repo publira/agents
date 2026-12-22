@@ -3,7 +3,12 @@ import { z } from "zod";
 
 import { createGitHubClient } from "./client.ts";
 import { dynamic, fakeGitHub } from "./fake-github.ts";
-import { ensureReview, minimizeOutdatedReviews } from "./review.ts";
+import {
+  dismissReview,
+  ensureReview,
+  listStandingChangeRequests,
+  minimizeOutdatedReviews,
+} from "./review.ts";
 
 const reviews = "/repos/publira/agents/pulls/7/reviews";
 const bot = "chachamaru-bot[bot]";
@@ -237,6 +242,127 @@ describe(ensureReview, () => {
   });
 });
 
+describe("ensureReview with a marker", () => {
+  const marker = "<!-- check -->";
+
+  const marked = {
+    ...options,
+    body: `${marker}\n\nFix the trailers.`,
+    event: "REQUEST_CHANGES" as const,
+    marker,
+  };
+
+  const standing = { body: marked.body, state: "CHANGES_REQUESTED" };
+
+  it("leaves a standing review, whichever commit it is for", async () => {
+    const { github } = reviewStore([
+      { ...standing, commit_id: "old-head", id: 5 },
+    ]);
+
+    await expect(
+      ensureReview(createGitHubClient({ fetch: github.fetch }), marked)
+    ).resolves.toStrictEqual({ created: false, id: 5 });
+  });
+
+  it.each([
+    ["a dismissed review of the commit", { ...standing, state: "DISMISSED" }],
+    ["a review without the marker", { ...standing, body: "Other." }],
+    ["another reviewer", { ...standing, user: { login: "ykzts" } }],
+  ])("does not count %s", async (_label, review) => {
+    const { github, store } = reviewStore([review]);
+
+    await expect(
+      ensureReview(createGitHubClient({ fetch: github.fetch }), marked)
+    ).resolves.toStrictEqual({ created: true, id: 100 });
+    expect(store[0]).toMatchObject(review);
+  });
+
+  it("submits one review between concurrent runs on different heads", async () => {
+    const { github, store } = reviewStore();
+    const octokit = createGitHubClient({ fetch: github.fetch });
+
+    const results = await Promise.all([
+      ensureReview(octokit, { ...marked, commitId: "old-head" }),
+      ensureReview(octokit, marked),
+    ]);
+
+    expect(store.map(({ state }) => state)).toStrictEqual([
+      "CHANGES_REQUESTED",
+    ]);
+    expect(results.map(({ id }) => id)).toStrictEqual([100, 100]);
+  });
+});
+
+describe(listStandingChangeRequests, () => {
+  it("lists only the reviewer's marked change requests that stand", async () => {
+    const body = "<!-- check -->\n\nFix it.";
+
+    const { github } = reviewStore([
+      { body, state: "CHANGES_REQUESTED" },
+      { body, state: "DISMISSED" },
+      { body: "Unrelated.", state: "CHANGES_REQUESTED" },
+      { body, state: "CHANGES_REQUESTED", user: { login: "ykzts" } },
+    ]);
+
+    await expect(
+      listStandingChangeRequests(createGitHubClient({ fetch: github.fetch }), {
+        marker: "<!-- check -->",
+        owner: "publira",
+        pullNumber: 7,
+        repo: "agents",
+        reviewer: bot,
+      })
+    ).resolves.toStrictEqual([{ body, id: 1 }]);
+  });
+});
+
+describe(dismissReview, () => {
+  const dismissal = {
+    message: "Fixed.",
+    owner: "publira",
+    pullNumber: 7,
+    repo: "agents",
+    reviewId: 1,
+  };
+
+  it("dismisses the review with the reason", async () => {
+    const github = fakeGitHub({ [`PUT ${reviews}/1/dismissals`]: { id: 1 } });
+
+    await expect(
+      dismissReview(createGitHubClient({ fetch: github.fetch }), dismissal)
+    ).resolves.toBeTruthy();
+    expect(github.requests.at(-1)?.body).toStrictEqual({ message: "Fixed." });
+  });
+
+  it("accepts a review dismissed a moment before", async () => {
+    const github = fakeGitHub({
+      [`GET ${reviews}/1`]: { id: 1, state: "DISMISSED" },
+      [`PUT ${reviews}/1/dismissals`]: unprocessable("Can not dismiss"),
+    });
+
+    await expect(
+      dismissReview(createGitHubClient({ fetch: github.fetch }), dismissal)
+    ).resolves.toBeFalsy();
+  });
+
+  it.each([403, 422])(
+    "passes on a refusal with %i while the review stands",
+    async (status) => {
+      const github = fakeGitHub({
+        [`GET ${reviews}/1`]: { id: 1, state: "CHANGES_REQUESTED" },
+        [`PUT ${reviews}/1/dismissals`]: Response.json(
+          { message: "Refused" },
+          { status }
+        ),
+      });
+
+      await expect(
+        dismissReview(createGitHubClient({ fetch: github.fetch }), dismissal)
+      ).rejects.toMatchObject({ status });
+    }
+  );
+});
+
 interface ReviewNode {
   id: string;
   fullDatabaseId: string | null;
@@ -376,6 +502,7 @@ describe(minimizeOutdatedReviews, () => {
     ["a deleted account", { author: null }],
     ["the reviewer, already minimized", { isMinimized: true }],
     ["the reviewer, still pending", { state: "PENDING" }],
+    ["the reviewer, still blocking", { state: "CHANGES_REQUESTED" }],
     ["the reviewer, without an ID", { fullDatabaseId: null }],
   ])("leaves a review by %s", async (_label, overrides) => {
     const { github } = reviewNodeStore([overrides]);

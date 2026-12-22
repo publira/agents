@@ -7,6 +7,8 @@ import {
 
 import type { LogFields } from "#runtime/log.ts";
 
+import type { AgentAssistedPullRequest } from "./read-agent-assisted-pull-request.ts";
+
 export type LabelAgentAssistedPullRequestResult = { commits: number } & (
   | { status: "left"; reason: string }
   | { status: "would-add" | "added" | "would-remove" | "removed" }
@@ -17,6 +19,8 @@ export interface LabelAgentAssistedPullRequestOptions {
   owner: string;
   repo: string;
   pullNumber: number;
+  /** The pull request as `readAgentAssistedPullRequest` read it. */
+  pullRequest: AgentAssistedPullRequest;
   /** Decides without changing anything. */
   dryRun?: boolean;
 }
@@ -36,25 +40,21 @@ export const labelAgentAssistedPullRequest = async ({
   owner,
   repo,
   pullNumber,
+  pullRequest,
   dryRun = false,
 }: LabelAgentAssistedPullRequestOptions): Promise<LabelAgentAssistedPullRequestResult> => {
-  const pull = { pull_number: pullNumber, owner, repo };
-
-  const [{ data }, commits, labelState] = await Promise.all([
-    octokit.rest.pulls.get(pull),
-    octokit.paginate(octokit.rest.pulls.listCommits, {
-      ...pull,
-      per_page: 100,
-    }),
-    getRepositoryLabelState(octokit, { name: AI_ASSISTED_LABEL, owner, repo }),
-  ]);
+  const { commitCount, commits, draft, labels } = pullRequest;
 
   const verdict = evaluateAgentAssistanceLabel({
-    commitCount: data.commits,
-    commitMessages: commits.map(({ commit }) => commit.message),
-    draft: data.draft === true,
-    labels: data.labels.map(({ name }) => name),
-    labelState,
+    commitMessages: commits.map(({ message }) => message),
+    labelState: await getRepositoryLabelState(octokit, {
+      name: AI_ASSISTED_LABEL,
+      owner,
+      repo,
+    }),
+    commitCount,
+    draft,
+    labels,
   });
 
   const counted = { commits: commits.length };

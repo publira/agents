@@ -5,6 +5,7 @@ import {
   labelAgentAssistedPullRequest,
   summarizeLabelAgentAssistedPullRequestResult,
 } from "./label-agent-assisted-pull-request.ts";
+import { readAgentAssistedPullRequest } from "./read-agent-assisted-pull-request.ts";
 
 const REPOSITORY = "/repos/publira/agents";
 const PULL = `${REPOSITORY}/pulls/70`;
@@ -58,15 +59,18 @@ const fakeGitHub = ({
         case `GET ${PULL}`: {
           return Response.json({
             draft,
+            body: null,
             commits: commitCount,
+            head: { sha: "head" },
             labels: labels.map((name) => ({ name })),
             number: 70,
+            state: "open",
           });
         }
 
         case `GET ${PULL}/commits`: {
           return Response.json(
-            messages.map((message) => ({ commit: { message } }))
+            messages.map((message) => ({ commit: { message }, sha: "head" }))
           );
         }
 
@@ -108,15 +112,28 @@ const fakeGitHub = ({
   };
 };
 
-const options = { owner: "publira", pullNumber: 70, repo: "agents" };
+const location = { owner: "publira", pullNumber: 70, repo: "agents" };
+
+// Reads the pull request as the webhook handler does, then runs the job.
+const runLabel = async (
+  octokit: ReturnType<typeof createGitHubClient>,
+  dryRun = false
+) =>
+  labelAgentAssistedPullRequest({
+    ...location,
+    dryRun,
+    octokit,
+    pullRequest: await readAgentAssistedPullRequest(octokit, location),
+  });
 
 describe(labelAgentAssistedPullRequest, () => {
   it("labels a pull request whose commits disclose an agent", async () => {
     const github = fakeGitHub();
 
-    await expect(
-      labelAgentAssistedPullRequest({ ...options, octokit: github.octokit })
-    ).resolves.toStrictEqual({ commits: 2, status: "added" });
+    await expect(runLabel(github.octokit)).resolves.toStrictEqual({
+      commits: 2,
+      status: "added",
+    });
     expect(github.writes).toStrictEqual([
       { body: { labels: ["ai-assisted"] }, route: `POST ${ISSUE_LABELS}` },
     ]);
@@ -128,9 +145,10 @@ describe(labelAgentAssistedPullRequest, () => {
       messages: [UNASSISTED],
     });
 
-    await expect(
-      labelAgentAssistedPullRequest({ ...options, octokit: github.octokit })
-    ).resolves.toStrictEqual({ commits: 1, status: "removed" });
+    await expect(runLabel(github.octokit)).resolves.toStrictEqual({
+      commits: 1,
+      status: "removed",
+    });
     expect(github.writes).toStrictEqual([
       { body: undefined, route: `DELETE ${ISSUE_LABELS}/ai-assisted` },
     ]);
@@ -143,9 +161,7 @@ describe(labelAgentAssistedPullRequest, () => {
       removable: false,
     });
 
-    await expect(
-      labelAgentAssistedPullRequest({ ...options, octokit: github.octokit })
-    ).resolves.toStrictEqual({
+    await expect(runLabel(github.octokit)).resolves.toStrictEqual({
       commits: 1,
       reason: "the label is already gone",
       status: "left",
@@ -159,9 +175,7 @@ describe(labelAgentAssistedPullRequest, () => {
       messages: [UNASSISTED],
     });
 
-    await expect(
-      labelAgentAssistedPullRequest({ ...options, octokit: github.octokit })
-    ).resolves.toStrictEqual({
+    await expect(runLabel(github.octokit)).resolves.toStrictEqual({
       commits: 1,
       reason: "GitHub lists only 1 of its 300 commits",
       status: "left",
@@ -189,9 +203,11 @@ describe(labelAgentAssistedPullRequest, () => {
   ])("leaves %s", async (_, scenario, reason) => {
     const github = fakeGitHub(scenario);
 
-    await expect(
-      labelAgentAssistedPullRequest({ ...options, octokit: github.octokit })
-    ).resolves.toStrictEqual({ commits: 2, status: "left", reason });
+    await expect(runLabel(github.octokit)).resolves.toStrictEqual({
+      commits: 2,
+      status: "left",
+      reason,
+    });
     expect(github.writes).toStrictEqual([]);
   });
 
@@ -207,13 +223,9 @@ describe(labelAgentAssistedPullRequest, () => {
     async (_, scenario, status) => {
       const github = fakeGitHub(scenario);
 
-      await expect(
-        labelAgentAssistedPullRequest({
-          ...options,
-          dryRun: true,
-          octokit: github.octokit,
-        })
-      ).resolves.toMatchObject({ status });
+      await expect(runLabel(github.octokit, true)).resolves.toMatchObject({
+        status,
+      });
       expect(github.writes).toStrictEqual([]);
     }
   );

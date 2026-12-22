@@ -18,6 +18,18 @@ export {
 } from "./agent-assistance.ts";
 
 export type {
+  AgentDisclosure,
+  AgentDisclosureInput,
+  AgentDisclosureVerdict,
+} from "./agent-disclosure.ts";
+
+export {
+  evaluateAgentDisclosures,
+  formatAgentDisclosure,
+  readAgentDisclosures,
+} from "./agent-disclosure.ts";
+
+export type {
   ApprovalPolicyVerdict,
   AutoMergeInput,
   AutoMergeVerdict,

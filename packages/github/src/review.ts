@@ -23,11 +23,19 @@ export interface EnsureReviewOptions {
   body: string;
   /** The login the reviews are submitted under, such as the App's bot login. */
   reviewer: string;
+  /**
+   * What the body starts with when the review stands for a condition of the
+   * pull request rather than for one commit, such as an HTML comment naming
+   * the check. Only the reviewer's reviews that start with it then count,
+   * whichever commit they are for, and a dismissed one does not: the
+   * condition came back after the reviewer cleared it.
+   */
+  marker?: string;
 }
 
 export interface EnsureReviewResult {
   id: number;
-  /** `false` when the reviewer had already reviewed the commit this way. */
+  /** `false` when the reviewer had already submitted the review. */
   created: boolean;
 }
 
@@ -38,7 +46,8 @@ const goneStatuses = new Set([404, 422]);
  * Submits a review of one commit of a pull request, unless the reviewer has
  * already submitted one with the same outcome for that commit. A dismissed
  * review counts too: someone took it back on purpose, and a redelivered event
- * must not submit it again.
+ * must not submit it again. With a `marker`, the standing review that starts
+ * with it is what counts instead.
  *
  * Concurrent runs submit one review between them. GitHub lets a user hold one
  * pending review per pull request, so each run first takes that pending
@@ -56,6 +65,7 @@ export const ensureReview = async (
     event,
     body,
     reviewer,
+    marker,
   }: EnsureReviewOptions
 ): Promise<EnsureReviewResult> => {
   const pullRequest = { pull_number: pullNumber, owner, repo };
@@ -72,12 +82,19 @@ export const ensureReview = async (
   const findSubmitted = async () => {
     const reviews = await listOwnReviews();
 
-    return reviews.find(
-      (review) =>
-        review.commit_id === commitId &&
-        (review.state === reviewStates[event] || review.state === "DISMISSED")
+    return reviews.find((review) =>
+      marker === undefined
+        ? review.commit_id === commitId &&
+          (review.state === reviewStates[event] || review.state === "DISMISSED")
+        : review.state === reviewStates[event] && review.body.startsWith(marker)
     );
   };
+
+  // Whether a pending review is one this run may submit as its own.
+  const isSameReview = (review: { body: string; commit_id: string | null }) =>
+    marker === undefined
+      ? review.commit_id === commitId
+      : review.body.startsWith(marker);
 
   const findPending = async () => {
     const reviews = await listOwnReviews();
@@ -86,15 +103,15 @@ export const ensureReview = async (
   };
 
   // Creates the reviewer's pending review, or adopts the one a concurrent run
-  // created for the same commit.
+  // created for the same review.
   const takePendingReview = async () => {
     const leftover = await findPending();
 
-    if (leftover?.commit_id === commitId) {
+    if (leftover !== undefined && isSameReview(leftover)) {
       return leftover;
     }
 
-    // A pending review for another commit was left by a run that failed.
+    // Another pending review was left by a run that failed.
     if (leftover !== undefined) {
       await octokit.rest.pulls.deletePendingReview({
         ...pullRequest,
@@ -117,11 +134,17 @@ export const ensureReview = async (
         throw error;
       }
 
-      const other = await findPending();
-
       // Submitting another run's review of another commit would put this
-      // outcome on that commit.
-      if (other === undefined || other.commit_id !== commitId) {
+      // outcome on that commit. The run may also have submitted the review
+      // since.
+      const pending = await findPending();
+
+      const other =
+        pending === undefined
+          ? await findSubmitted()
+          : [pending].find(isSameReview);
+
+      if (other === undefined) {
         throw error;
       }
 
@@ -183,6 +206,74 @@ export const ensureReview = async (
   }
 
   return { created: true, id: pending.id };
+};
+
+export interface MarkedReviewsOptions extends PullRequestLocation {
+  /** The login the reviews were submitted under. */
+  reviewer: string;
+  /** What the body of each review starts with; see {@link ensureReview}. */
+  marker: string;
+}
+
+/**
+ * Lists the reviewer's change requests that start with a marker and still
+ * stand, oldest first. One blocks the pull request until it is dismissed,
+ * whichever commit it is for.
+ */
+export const listStandingChangeRequests = async (
+  octokit: Octokit,
+  { owner, repo, pullNumber, reviewer, marker }: MarkedReviewsOptions
+): Promise<{ id: number; body: string }[]> => {
+  const reviews = await octokit.paginate(octokit.rest.pulls.listReviews, {
+    per_page: 100,
+    pull_number: pullNumber,
+    owner,
+    repo,
+  });
+
+  return reviews
+    .filter(
+      ({ body, state, user }) =>
+        user?.login === reviewer &&
+        state === reviewStates.REQUEST_CHANGES &&
+        body.startsWith(marker)
+    )
+    .map(({ id, body }) => ({ body, id }));
+};
+
+/**
+ * Dismisses a review, with the reason GitHub shows in the timeline. Returns
+ * `false` when someone, or a concurrent run, dismissed it first.
+ */
+export const dismissReview = async (
+  octokit: Octokit,
+  {
+    owner,
+    repo,
+    pullNumber,
+    reviewId,
+    message,
+  }: PullRequestLocation & { reviewId: number; message: string }
+): Promise<boolean> => {
+  const review = { pull_number: pullNumber, review_id: reviewId, owner, repo };
+
+  try {
+    await octokit.rest.pulls.dismissReview({ ...review, message });
+
+    return true;
+  } catch (error) {
+    if (requestFailure.safeParse(error).data?.status !== 422) {
+      throw error;
+    }
+
+    const { data } = await octokit.rest.pulls.getReview(review);
+
+    if (data.state !== "DISMISSED") {
+      throw error;
+    }
+
+    return false;
+  }
 };
 
 export interface MinimizeOutdatedReviewsOptions extends PullRequestLocation {
@@ -263,8 +354,9 @@ const listReviewNodes = async (
  * Minimizes, as outdated, the reviewer's reviews of a pull request submitted
  * before the given one, so that the timeline shows that review in full. A
  * minimized review keeps its state and stays readable when expanded. Reviews
- * already minimized, later ones, and those of other users are left as they
- * are. Returns how many it minimized.
+ * already minimized, later ones, those of other users, and change requests
+ * that still stand are left as they are: a request that blocks the pull
+ * request is dismissed, not hidden. Returns how many it minimized.
  */
 export const minimizeOutdatedReviews = async (
   octokit: Octokit,
@@ -277,6 +369,7 @@ export const minimizeOutdatedReviews = async (
       author !== null &&
       restLogin(author) === options.reviewer &&
       state !== "PENDING" &&
+      state !== reviewStates.REQUEST_CHANGES &&
       // Review IDs grow with each review a pull request gets.
       fullDatabaseId !== null &&
       BigInt(fullDatabaseId) < BigInt(options.reviewId) &&
