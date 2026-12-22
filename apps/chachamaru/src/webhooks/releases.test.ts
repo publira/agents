@@ -43,15 +43,15 @@ const setup = () => {
   };
 };
 
-const delivery = (action: string): WebhookDelivery => ({
+const delivery = (action: string, prerelease = false): WebhookDelivery => ({
   id: "delivery-1",
   name: "release",
   payload: {
     action,
     installation: { id: 42 },
     release: {
+      prerelease,
       html_url: "https://github.com/publira/agents/releases/tag/v1.2.0",
-      prerelease: false,
       tag_name: "v1.2.0",
     },
     repository: {
@@ -119,6 +119,25 @@ describe("release", () => {
       expect(clear).not.toHaveBeenCalled();
     }
   );
+
+  it("leaves the label when the release is a prerelease", async () => {
+    const { clear, context, handlers } = setup();
+
+    await handlers.release(delivery("published", true), context);
+
+    expect(clear).not.toHaveBeenCalled();
+    expect(context.log).toHaveBeenCalledExactlyOnceWith(
+      "info",
+      "Release skipped",
+      expect.objectContaining({
+        job: "clear-waiting-for-release-labels",
+        modelInvoked: false,
+        reason: "the release is a prerelease",
+        release: "v1.2.0",
+        status: "left",
+      })
+    );
+  });
 
   it("logs a failed evaluation", async () => {
     const { clear, context, handlers } = setup();

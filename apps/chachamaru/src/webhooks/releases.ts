@@ -12,7 +12,11 @@ import type { WebhookHandler } from "./receive-webhook.ts";
 const releaseEvent = z.object({
   action: z.string(),
   installation: z.object({ id: z.number() }),
-  release: z.object({ html_url: z.string(), tag_name: z.string() }),
+  release: z.object({
+    html_url: z.string(),
+    prerelease: z.boolean(),
+    tag_name: z.string(),
+  }),
   repository: z.object({
     default_branch: z.string(),
     name: z.string(),
@@ -29,7 +33,9 @@ export interface ReleaseHandlerOptions {
 /**
  * The handler that takes `waiting-for-release` off a repository's Issues
  * whose prerequisite a release it published carries, by event name. A
- * prerelease is published too. Tests replace the job.
+ * prerelease is published too, but leaves the label: a release has to keep
+ * working beside the release before it, prereleases aside. Tests replace the
+ * job.
  */
 export const createReleaseHandlers = ({
   clear = clearWaitingForReleaseLabels,
@@ -54,6 +60,16 @@ export const createReleaseHandlers = ({
       owner,
       repo,
     });
+
+    if (payload.release.prerelease) {
+      jobLog("info", "Release skipped", {
+        modelInvoked: false,
+        reason: "the release is a prerelease",
+        status: "left",
+      });
+
+      return;
+    }
 
     try {
       const { issues, taggedSha } = await clear({
