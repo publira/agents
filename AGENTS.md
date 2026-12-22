@@ -47,7 +47,7 @@ Change these versions in `package.json` only; do not add `.nvmrc`, `.node-versio
 
 TypeScript is version 7, the native compiler. [Turborepo](https://turborepo.com/) runs the per-package tasks, and [Ultracite](https://www.ultracite.ai/) configures oxlint and oxfmt.
 
-pnpm holds back versions published less than a day ago (`minimumReleaseAge`). `pnpm add` of such a version writes an exemption for it to `minimumReleaseAgeExclude`. Prefer the previous release unless the new one is needed, such as for a security fix, and drop the exemption once the version is a day old.
+pnpm holds back versions published less than a day ago (`minimumReleaseAge`). `pnpm add` of such a version writes an exemption for it to `minimumReleaseAgeExclude`. Prefer the previous release unless the new one is needed, such as for a security fix, and drop the exemption once the version is a day old. `@publira/*` is always exempt, because the packages come from this organization.
 
 ## Development commands
 
@@ -60,7 +60,7 @@ pnpm holds back versions published less than a day ago (`minimumReleaseAge`). `p
 
 An app's own commands are in its `AGENTS.md`.
 
-Run `pnpm check`, `pnpm typecheck`, and `pnpm test` before committing. The lefthook pre-commit hook formats staged files but does not lint or test them.
+Run `pnpm check`, `pnpm typecheck`, and `pnpm test` before committing. The lefthook pre-commit hook formats staged files but does not lint or test them. The `commit-msg` hook checks the message with commitlint and [`@publira/commitlint-config`](https://github.com/publira/commitlint-config/tree/main/packages/commitlint-config#readme), whose README lists the rules. When it rejects a message, correct it and commit again.
 
 ## CI
 

@@ -5,6 +5,9 @@ packages:
 allowBuilds:
   lefthook: true
 
+minimumReleaseAgeExclude:
+  - "@publira/*"
+
 # Versions shared by more than one workspace package.
 catalog:
   "@types/node": 26.6.12

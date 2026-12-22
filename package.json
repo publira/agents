@@ -13,6 +13,8 @@
     "fix": "ultracite fix"
   },
   "devDependencies": {
+    "@commitlint/cli": "21.3.0",
+    "@publira/commitlint-config": "0.1.1",
     "eslint-plugin-github": "6.1.2",
     "eslint-plugin-sonarjs": "4.2.3",
     "lefthook": "2.3.3",
