@@ -78,7 +78,15 @@ An approval is bound to its commit, and the API changes neither a review's commi
 
 ### Renovate update auto-merge
 
-The auto-merge job (`src/jobs/auto-merge-renovate-update.ts`) runs after the approval job on every evaluated Renovate pull request, but it is a separate decision: `canAutoMerge` in `@publira/maintenance-policies`. `RENOVATE_AUTO_MERGE` turns it on and off without affecting approval. A decision applies to one head only. It requires the bot's own approval of the head and evaluates the approval policy again on that head. It passes the head to GitHub (`expectedHeadOid`, or `sha` for a direct merge), so GitHub refuses the merge for any other head. Every evaluation makes the decision again, because GitHub does not enforce the approval policy. When the head moves, the approval is dismissed, or the decision no longer holds, the bot takes back its auto-merge or queue entry; it detects this by comparing when auto-merge was enabled with when the head was approved. The required checks and rulesets stay GitHub's to enforce. Keep the decision deterministic: no model takes part in it.
+The auto-merge job (`src/jobs/auto-merge-renovate-update.ts`) runs after the approval job on every evaluated Renovate pull request, but it is a separate decision: `canAutoMerge` in `@publira/maintenance-policies`. `RENOVATE_AUTO_MERGE` turns it on and off without affecting approval. A decision applies to one head only. It requires the bot's own approval of the head as an equivalent update, not one on a maintainer's command, and evaluates the approval policy again on that head. It passes the head to GitHub (`expectedHeadOid`, or `sha` for a direct merge), so GitHub refuses the merge for any other head. Every evaluation makes the decision again, because GitHub does not enforce the approval policy. When the head moves, the approval is dismissed, or the decision no longer holds, the bot takes back its auto-merge or queue entry; it detects this by comparing when auto-merge was enabled with when the head was approved. The required checks and rulesets stay GitHub's to enforce. Keep the decision deterministic: no model takes part in it.
+
+### Approval on a command
+
+The job that approves on a maintainer's command (`src/jobs/approve-on-command.ts`) says nothing about the changes, so nothing else may count its review as the bot's judgment. A review of the bot that has a purpose of its own starts with a marker, an HTML comment; the approval of an equivalent update is the one without. `ensureReview` never counts, adopts, or submits a review of another purpose, and `isMarkedReview` tells them apart elsewhere. Start the reviews of a new job with a marker too.
+
+An `issue_comment` event names no head, and it can be redelivered after a push. The job therefore compares the comment's time with that of the branch's last update, from the repository's activity, and not with a commit's date, which its author sets.
+
+GitHub counts only the last approval or request for changes from one reviewer. The job checks for the bot's request for changes in `confirm`, which `ensureReview` calls while the run holds the bot's only pending review, so that the disclosure review cannot submit one between the check and the approval.
 
 ### Issue metadata
 

@@ -6,7 +6,9 @@ import {
   approveEquivalentRenovateUpdate,
   createPrecedentScanCache,
 } from "./approve-equivalent-renovate-update.ts";
+import { approvalCommandMarker } from "./approve-on-command.ts";
 import { REGENERATION_COMMIT_SUBJECT } from "./regenerate-generated-output.ts";
+import { AGENT_DISCLOSURES_MARKER } from "./review-agent-disclosures.ts";
 
 const BOT = "chachamaru-bot[bot]";
 const ACTIONS = 15_368;
@@ -65,6 +67,15 @@ type Json = boolean | number | string | null | readonly Json[] | JsonObject;
 interface JsonObject {
   readonly [key: string]: Json | undefined;
 }
+
+const ownReview = (fields: JsonObject = {}) => ({
+  body: "Approved as the same update.",
+  commit_id: HEAD,
+  id: 7,
+  state: "APPROVED",
+  user: { login: BOT },
+  ...fields,
+});
 
 interface Scenario {
   pullRequest?: JsonObject;
@@ -936,9 +947,7 @@ describe(approveEquivalentRenovateUpdate, () => {
   it("dismisses the approval a concurrent run submitted when the head moves", async () => {
     const github = fakeGitHub({
       heads: [HEAD, HEAD, "c0ffee0000"],
-      ownReviewsLater: [
-        { commit_id: HEAD, id: 99, state: "APPROVED", user: { login: BOT } },
-      ],
+      ownReviewsLater: [ownReview({ id: 99, state: "APPROVED" })],
     });
 
     const result = await run(github);
@@ -951,9 +960,7 @@ describe(approveEquivalentRenovateUpdate, () => {
 
   it("leaves the earlier reviews to the run that submitted the approval", async () => {
     const github = fakeGitHub({
-      ownReviewsLater: [
-        { commit_id: HEAD, id: 99, state: "APPROVED", user: { login: BOT } },
-      ],
+      ownReviewsLater: [ownReview({ id: 99, state: "APPROVED" })],
       reviewNodes: [reviewNode("PRR_dismissed", 10)],
     });
 
@@ -1027,9 +1034,7 @@ describe(approveEquivalentRenovateUpdate, () => {
 
   it("stops at once when it already approved the head", async () => {
     const github = fakeGitHub({
-      ownReviews: [
-        { commit_id: HEAD, id: 7, state: "APPROVED", user: { login: BOT } },
-      ],
+      ownReviews: [ownReview({ id: 7, state: "APPROVED" })],
     });
 
     await expect(run(github)).resolves.toStrictEqual({
@@ -1043,11 +1048,26 @@ describe(approveEquivalentRenovateUpdate, () => {
     ]);
   });
 
+  it.each([
+    ["an approval on a command", approvalCommandMarker(50), "APPROVED"],
+    [
+      "a dismissed approval on a command",
+      approvalCommandMarker(50),
+      "DISMISSED",
+    ],
+    ["a dismissed request for changes", AGENT_DISCLOSURES_MARKER, "DISMISSED"],
+  ])("does not take %s for its own", async (_label, body, state) => {
+    const github = fakeGitHub({ ownReviews: [ownReview({ body, state })] });
+
+    await expect(run(github)).resolves.toMatchObject({
+      review: { created: true, id: 99 },
+      status: "approved",
+    });
+  });
+
   it("does not approve again a head someone dismissed its approval of", async () => {
     const github = fakeGitHub({
-      ownReviews: [
-        { commit_id: HEAD, id: 7, state: "DISMISSED", user: { login: BOT } },
-      ],
+      ownReviews: [ownReview({ id: 7, state: "DISMISSED" })],
     });
 
     const result = await run(github);

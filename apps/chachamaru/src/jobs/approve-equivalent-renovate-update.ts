@@ -4,6 +4,7 @@ import {
   getPullRequestBodyEditor,
   getRepositoryPermission,
   getRequiredStatusChecks,
+  isMarkedReview,
   listChangedFiles,
   minimizeOutdatedReviews,
   readOptionalRepositoryFile,
@@ -910,6 +911,8 @@ export const approveEquivalentRenovateUpdate = async ({
       (review) =>
         review.user?.login === reviewer &&
         review.commit_id === headSha &&
+        // Those of a command or another check say nothing about this one.
+        !isMarkedReview(review) &&
         (review.state === "APPROVED" || review.state === "DISMISSED")
     );
 

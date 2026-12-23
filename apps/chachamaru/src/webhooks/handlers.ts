@@ -1,4 +1,5 @@
 import { createAgentAssistedPullRequestHandlers } from "./agent-assisted-pull-requests.ts";
+import { createApprovalCommandHandlers } from "./approval-commands.ts";
 import { createOpenedIssueHandlers } from "./opened-issues.ts";
 import { createParentIssueHandlers } from "./parent-issues.ts";
 import { combineWebhookHandlers } from "./receive-webhook.ts";
@@ -14,6 +15,7 @@ import { createRenovateUpdateHandlers } from "./renovate-updates.ts";
  */
 export const webhookHandlers: WebhookHandlers = combineWebhookHandlers(
   createAgentAssistedPullRequestHandlers(),
+  createApprovalCommandHandlers(),
   createOpenedIssueHandlers(),
   createParentIssueHandlers(),
   createReleaseAgeExemptionHandlers(),

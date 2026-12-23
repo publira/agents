@@ -28,3 +28,34 @@ export const getBranchHeadSha = async (
     throw error;
   }
 };
+
+export interface BranchUpdate {
+  /** The commit the update moved the branch to. */
+  headSha: string;
+  /** When GitHub received it, which no commit date tells. */
+  at: Date;
+}
+
+/**
+ * Reads the last update of a branch, such as a push or a force-push, from
+ * the repository's activity, or returns `undefined` when it lists none. It
+ * needs a token with the Contents permission, or a public repository.
+ */
+export const getLatestBranchUpdate = async (
+  octokit: Octokit,
+  { owner, repo, branch }: BranchLocation
+): Promise<BranchUpdate | undefined> => {
+  const { data } = await octokit.rest.repos.listActivities({
+    direction: "desc",
+    per_page: 1,
+    ref: `refs/heads/${branch}`,
+    owner,
+    repo,
+  });
+
+  const [latest] = data;
+
+  return latest === undefined
+    ? undefined
+    : { at: new Date(latest.timestamp), headSha: latest.after };
+};

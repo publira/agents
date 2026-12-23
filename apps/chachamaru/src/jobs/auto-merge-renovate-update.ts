@@ -6,6 +6,7 @@ import {
   getBranchMergeRules,
   getPullRequestMergeState,
   graphqlRequestFailure,
+  isMarkedReview,
 } from "@publira/github";
 import type { Octokit, PullRequestMergeState } from "@publira/github";
 import { canAutoMerge } from "@publira/maintenance-policies";
@@ -123,8 +124,10 @@ const describeApproval = (
 };
 
 /**
- * When the bot's approval of the head was submitted, if it stands. The bot
- * submits one approval per head, so there is at most one.
+ * When the bot's approval of the head as an equivalent update was submitted,
+ * if it stands. The bot submits one per head, so there is at most one. An
+ * approval a maintainer asked for with a command, which a marker tells apart,
+ * does not count: it says nothing about the update.
  */
 const findOwnApproval = async (
   { octokit, owner, repo, pullNumber }: AutoMergeRenovateUpdateOptions,
@@ -143,6 +146,7 @@ const findOwnApproval = async (
       review.user?.login === reviewer &&
       review.commit_id === headSha &&
       review.state === "APPROVED" &&
+      !isMarkedReview(review) &&
       review.submitted_at !== undefined
   );
 

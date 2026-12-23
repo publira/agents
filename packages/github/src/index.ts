@@ -24,7 +24,9 @@ export {
   graphqlRequestFailure,
 } from "./auto-merge.ts";
 
-export { getBranchHeadSha } from "./branch.ts";
+export type { BranchUpdate } from "./branch.ts";
+
+export { getBranchHeadSha, getLatestBranchUpdate } from "./branch.ts";
 
 export { listChangedFiles } from "./changed-files.ts";
 
@@ -161,6 +163,7 @@ export type {
 export {
   dismissReview,
   ensureReview,
+  isMarkedReview,
   listStandingChangeRequests,
   minimizeDismissedReviews,
   minimizeOutdatedReviews,

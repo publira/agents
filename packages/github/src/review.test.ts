@@ -294,6 +294,144 @@ describe("ensureReview with a marker", () => {
   });
 });
 
+describe("ensureReview with a marker for one request", () => {
+  const marker = "<!-- command comment=50 -->";
+
+  const once = {
+    ...options,
+    body: `${marker}\n\nOn a command.`,
+    marker,
+    once: true,
+  };
+
+  it.each([
+    ["still stands", {}],
+    ["was dismissed", { state: "DISMISSED" }],
+    ["is for an earlier commit", { commit_id: "old-head" }],
+  ])("does not answer it again when its review %s", async (_label, fields) => {
+    const { github, store } = reviewStore([
+      { body: once.body, id: 5, ...fields },
+    ]);
+
+    await expect(
+      ensureReview(createGitHubClient({ fetch: github.fetch }), once)
+    ).resolves.toStrictEqual({ created: false, id: 5 });
+    expect(store).toHaveLength(1);
+  });
+
+  it.each([
+    ["an unmarked approval", { body: "Same update." }],
+    ["the answer to another request", { body: "<!-- command comment=5 -->" }],
+    [
+      "a dismissed request for changes",
+      { body: "<!-- check -->", state: "DISMISSED" },
+    ],
+  ])("does not count %s of the commit", async (_label, review) => {
+    const { github } = reviewStore([review]);
+
+    await expect(
+      ensureReview(createGitHubClient({ fetch: github.fetch }), once)
+    ).resolves.toStrictEqual({ created: true, id: 100 });
+  });
+
+  it("submits one review between concurrent deliveries", async () => {
+    const { github, store } = reviewStore();
+    const octokit = createGitHubClient({ fetch: github.fetch });
+
+    const results = await Promise.all([
+      ensureReview(octokit, once),
+      ensureReview(octokit, once),
+    ]);
+
+    expect(store.map(({ id, state }) => ({ id, state }))).toStrictEqual([
+      { id: 100, state: "APPROVED" },
+    ]);
+    expect(results.map(({ created }) => created).toSorted()).toStrictEqual([
+      false,
+      true,
+    ]);
+  });
+
+  it("does not submit its pending review of an earlier commit", async () => {
+    const { github, store } = reviewStore([
+      { body: once.body, commit_id: "old-head", id: 2, state: "PENDING" },
+    ]);
+
+    await expect(
+      ensureReview(createGitHubClient({ fetch: github.fetch }), once)
+    ).resolves.toStrictEqual({ created: true, id: 100 });
+    expect(store.map(({ commit_id: commit }) => commit)).toStrictEqual([
+      "head",
+    ]);
+  });
+
+  it("submits nothing when the confirmation fails", async () => {
+    const { github, store } = reviewStore();
+
+    await expect(
+      ensureReview(createGitHubClient({ fetch: github.fetch }), {
+        ...once,
+        confirm: () => {
+          expect(store.map(({ state }) => state)).toStrictEqual(["PENDING"]);
+
+          return Promise.reject(new Error("The head moved"));
+        },
+      })
+    ).rejects.toThrow("The head moved");
+    expect(store).toStrictEqual([]);
+  });
+});
+
+describe("ensureReview beside a review of another purpose", () => {
+  const command = "<!-- command comment=50 -->";
+  const check = "<!-- check -->";
+
+  const approval = { ...options, body: command, marker: command, once: true };
+
+  const request = {
+    ...options,
+    body: check,
+    event: "REQUEST_CHANGES" as const,
+    marker: check,
+  };
+
+  it.each([
+    ["a marked review", approval, request],
+    ["an unmarked one", approval, options],
+  ])("submits both it and %s of concurrent runs", async (_label, a, b) => {
+    const { github, store } = reviewStore();
+    const octokit = createGitHubClient({ fetch: github.fetch });
+
+    const results = await Promise.all([
+      ensureReview(octokit, { ...a, pendingReviewWait: 50 }),
+      ensureReview(octokit, { ...b, pendingReviewWait: 50 }),
+    ]);
+
+    expect(results.map(({ created }) => created)).toStrictEqual([true, true]);
+    expect(store.map(({ body, state }) => ({ body, state }))).toStrictEqual(
+      expect.arrayContaining([
+        { body: a.body, state: "APPROVED" },
+        { body: b.body, state: reviewStates[b.event] },
+      ])
+    );
+    expect(store).toHaveLength(2);
+  });
+
+  it("replaces one a failed run left pending", async () => {
+    const { github, store } = reviewStore([
+      { body: check, id: 2, state: "PENDING" },
+    ]);
+
+    await expect(
+      ensureReview(createGitHubClient({ fetch: github.fetch }), {
+        ...approval,
+        pendingReviewWait: 1,
+      })
+    ).resolves.toStrictEqual({ created: true, id: 100 });
+    expect(store.map(({ body }) => body)).toStrictEqual([command]);
+  });
+});
+
 describe(listStandingChangeRequests, () => {
   it("lists only the reviewer's marked change requests that stand", async () => {
     const body = "<!-- check -->\n\nFix it.";

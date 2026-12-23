@@ -1,3 +1,5 @@
+import { setTimeout as sleep } from "node:timers/promises";
+
 import type { Octokit } from "@octokit/rest";
 import { z } from "zod";
 
@@ -31,6 +33,26 @@ export interface EnsureReviewOptions {
    * condition came back after the reviewer cleared it.
    */
   marker?: string;
+  /**
+   * Whether the marker names one request, such as a comment, that gets one
+   * review at most. The review that starts with the marker then counts
+   * whatever commit it is for, and a dismissed one too, so that a redelivered
+   * request is not answered again.
+   */
+  once?: boolean;
+  /**
+   * Called just before the review is submitted, while this run holds the
+   * reviewer's only pending review, so that no other run submits one
+   * meanwhile. When it throws, nothing is submitted, and the error is passed
+   * on.
+   */
+  confirm?: () => Promise<void>;
+  /**
+   * How long to leave a pending review of another purpose to the run that
+   * created it, in milliseconds, before taking it for a failed run's.
+   * Replaced in tests.
+   */
+  pendingReviewWait?: number;
 }
 
 export interface EnsureReviewResult {
@@ -42,18 +64,36 @@ export interface EnsureReviewResult {
 // A pending review another run submitted or deleted first.
 const goneStatuses = new Set([404, 422]);
 
+// A run submits its pending review within a few requests.
+const PENDING_REVIEW_WAIT_MS = 5000;
+
+// How often a run tries to create its pending review while the runs of other
+// purposes hold theirs.
+const MAX_PENDING_ATTEMPTS = 3;
+
+/**
+ * Whether a review starts with a marker, an HTML comment, and so has a
+ * purpose of its own: it never counts as a review that `ensureReview`
+ * submitted without one, whatever its outcome and commit.
+ */
+export const isMarkedReview = ({ body }: { body: string }): boolean =>
+  body.startsWith("<!--");
+
 /**
  * Submits a review of one commit of a pull request, unless the reviewer has
  * already submitted one with the same outcome for that commit. A dismissed
  * review counts too: someone took it back on purpose, and a redelivered event
  * must not submit it again. With a `marker`, the standing review that starts
- * with it is what counts instead.
+ * with it is what counts instead, or, with `once`, any review that does. A
+ * review that starts with another marker never counts, such as a dismissed
+ * request for changes of the same commit.
  *
  * Concurrent runs submit one review between them. GitHub lets a user hold one
  * pending review per pull request, so each run first takes that pending
  * review, creating it or adopting the one another run created, checks again
  * that no review is there, and only then submits it; only one submission of a
- * pending review succeeds.
+ * pending review succeeds. A pending review of another purpose is left to its
+ * run for a while, and deleted only once it stays.
  */
 export const ensureReview = async (
   octokit: Octokit,
@@ -66,6 +106,9 @@ export const ensureReview = async (
     body,
     reviewer,
     marker,
+    once = false,
+    confirm,
+    pendingReviewWait = PENDING_REVIEW_WAIT_MS,
   }: EnsureReviewOptions
 ): Promise<EnsureReviewResult> => {
   const pullRequest = { pull_number: pullNumber, owner, repo };
@@ -79,22 +122,35 @@ export const ensureReview = async (
     return reviews.filter((review) => review.user?.login === reviewer);
   };
 
+  const hasSamePurpose = (review: { body: string }) =>
+    marker === undefined
+      ? !isMarkedReview(review)
+      : review.body.startsWith(marker);
+
   const findSubmitted = async () => {
     const reviews = await listOwnReviews();
 
-    return reviews.find((review) =>
-      marker === undefined
+    return reviews.find((review) => {
+      if (!hasSamePurpose(review)) {
+        return false;
+      }
+
+      if (once) {
+        return review.state !== "PENDING";
+      }
+
+      return marker === undefined
         ? review.commit_id === commitId &&
-          (review.state === reviewStates[event] || review.state === "DISMISSED")
-        : review.state === reviewStates[event] && review.body.startsWith(marker)
-    );
+            (review.state === reviewStates[event] ||
+              review.state === "DISMISSED")
+        : review.state === reviewStates[event];
+    });
   };
 
   // Whether a pending review is one this run may submit as its own.
   const isSameReview = (review: { body: string; commit_id: string | null }) =>
-    marker === undefined
-      ? review.commit_id === commitId
-      : review.body.startsWith(marker);
+    hasSamePurpose(review) &&
+    ((marker !== undefined && !once) || review.commit_id === commitId);
 
   const findPending = async () => {
     const reviews = await listOwnReviews();
@@ -102,10 +158,48 @@ export const ensureReview = async (
     return reviews.find((review) => review.state === "PENDING");
   };
 
+  const deletePending = async (reviewId: number) => {
+    try {
+      await octokit.rest.pulls.deletePendingReview({
+        ...pullRequest,
+        review_id: reviewId,
+      });
+    } catch (error) {
+      if (
+        !goneStatuses.has(requestFailure.safeParse(error).data?.status ?? 0)
+      ) {
+        throw error;
+      }
+    }
+  };
+
+  // Finds the pending review once no run of another purpose is about to
+  // submit it: one of theirs that is still there after the wait was left by a
+  // run that failed.
+  const findSettledPending = async (
+    seen?: number
+  ): ReturnType<typeof findPending> => {
+    const pending = await findPending();
+
+    if (
+      pending === undefined ||
+      pending.id === seen ||
+      hasSamePurpose(pending)
+    ) {
+      return pending;
+    }
+
+    await sleep(pendingReviewWait);
+
+    return findSettledPending(pending.id);
+  };
+
   // Creates the reviewer's pending review, or adopts the one a concurrent run
   // created for the same review.
-  const takePendingReview = async () => {
-    const leftover = await findPending();
+  const takePendingReview = async (
+    attempt = 1
+  ): Promise<{ id: number; body: string; commit_id: string | null }> => {
+    const leftover = await findSettledPending();
 
     if (leftover !== undefined && isSameReview(leftover)) {
       return leftover;
@@ -113,10 +207,7 @@ export const ensureReview = async (
 
     // Another pending review was left by a run that failed.
     if (leftover !== undefined) {
-      await octokit.rest.pulls.deletePendingReview({
-        ...pullRequest,
-        review_id: leftover.id,
-      });
+      await deletePending(leftover.id);
     }
 
     try {
@@ -144,11 +235,20 @@ export const ensureReview = async (
           ? await findSubmitted()
           : [pending].find(isSameReview);
 
-      if (other === undefined) {
-        throw error;
+      if (other !== undefined) {
+        return other;
       }
 
-      return other;
+      // A run of another purpose holds the pending review, or held it until
+      // now.
+      if (
+        attempt < MAX_PENDING_ATTEMPTS &&
+        (pending === undefined || !hasSamePurpose(pending))
+      ) {
+        return takePendingReview(attempt + 1);
+      }
+
+      throw error;
     }
   };
 
@@ -167,21 +267,17 @@ export const ensureReview = async (
   if (submittedMeanwhile !== undefined) {
     // Unless the run whose pending review this one adopted submitted it.
     if (submittedMeanwhile.id !== pending.id) {
-      try {
-        await octokit.rest.pulls.deletePendingReview({
-          ...pullRequest,
-          review_id: pending.id,
-        });
-      } catch (error) {
-        if (
-          !goneStatuses.has(requestFailure.safeParse(error).data?.status ?? 0)
-        ) {
-          throw error;
-        }
-      }
+      await deletePending(pending.id);
     }
 
     return { created: false, id: submittedMeanwhile.id };
+  }
+
+  try {
+    await confirm?.();
+  } catch (error) {
+    await deletePending(pending.id);
+    throw error;
   }
 
   try {
