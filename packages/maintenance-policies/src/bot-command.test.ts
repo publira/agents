@@ -1,16 +1,26 @@
 import { describe, expect, it } from "vitest";
 
-import { isApprovalCommand } from "./approval-command.ts";
+import { formatBotCommand, isBotCommand } from "./bot-command.ts";
 
 const BOT = "chachamaru-bot[bot]";
 
-describe(isApprovalCommand, () => {
+describe(formatBotCommand, () => {
+  it("writes the comment that gives the command", () => {
+    const comment = formatBotCommand("trim-after-trailers", BOT);
+
+    expect(comment).toBe("@chachamaru-bot trim-after-trailers");
+    expect(isBotCommand(comment, "trim-after-trailers", BOT)).toBeTruthy();
+    expect(isBotCommand(comment, "approve", BOT)).toBeFalsy();
+  });
+});
+
+describe(isBotCommand, () => {
   it.each([
     "@chachamaru-bot approve",
     "@Chachamaru-Bot  Approve",
     "\r\n  @chachamaru-bot approve \r\n",
   ])("reads %j as the command", (body) => {
-    expect(isApprovalCommand(body, BOT)).toBeTruthy();
+    expect(isBotCommand(body, "approve", BOT)).toBeTruthy();
   });
 
   it.each([
@@ -35,6 +45,6 @@ describe(isApprovalCommand, () => {
     "\t@chachamaru-bot approve",
     "<!-- @chachamaru-bot approve -->",
   ])("does not read %j as the command", (body) => {
-    expect(isApprovalCommand(body, BOT)).toBeFalsy();
+    expect(isBotCommand(body, "approve", BOT)).toBeFalsy();
   });
 });

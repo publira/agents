@@ -7,7 +7,9 @@ import {
 import type { Octokit } from "@publira/github";
 import {
   evaluateAgentDisclosures,
+  evaluateTrailerTrim,
   formatAgentDisclosure,
+  formatBotCommand,
 } from "@publira/maintenance-policies";
 import type {
   AgentDisclosure,
@@ -73,7 +75,11 @@ type Mismatch = Extract<AgentDisclosureVerdict, { action: "request" }>;
 const trailers = (disclosures: readonly AgentDisclosure[]) =>
   codeBlock(disclosures.map(formatAgentDisclosure).join("\n"), "text");
 
-const reviewBody = ({ expected, missing, misplaced, unexpected }: Mismatch) => {
+const reviewBody = (
+  { expected, missing, misplaced, unexpected }: Mismatch,
+  // The command that trims the description, when it would.
+  trimCommand: string | undefined
+) => {
   const discrepancies: [string, AgentDisclosure[]][] = [
     ["Its commits disclose these, but the description does not:", missing],
     [
@@ -94,6 +100,12 @@ const reviewBody = ({ expected, missing, misplaced, unexpected }: Mismatch) => {
     ),
     "End the description with these lines, after a blank line and with nothing below them, in place of the `Assisted-by` lines it ends with now:",
     trailers(expected),
+    ...(trimCommand === undefined
+      ? []
+      : [
+          "The description already has these lines, with other content below them. To have Chachamaru delete everything below that block of trailers, whatever it is, someone who can write to this repository can comment:",
+          codeBlock(trimCommand, "text"),
+        ]),
     "Chachamaru dismisses this review once they match.",
   ].join("\n\n");
 };
@@ -152,7 +164,13 @@ const plan = async (
         };
   }
 
-  const body = reviewBody(verdict);
+  const body = reviewBody(
+    verdict,
+    evaluateTrailerTrim(pullRequest).action === "trim"
+      ? formatBotCommand("trim-after-trailers", reviewer)
+      : undefined
+  );
+
   const reason = describeMismatch(verdict);
 
   if (standing.length === 0) {
@@ -262,7 +280,8 @@ const MAX_WRITES = 3;
  * Requests changes on a pull request while the `Assisted-by` trailers that
  * end its body differ from those of its commits, as `evaluateAgentDisclosures`
  * decides, and dismisses that request once they match or no commit discloses
- * an agent. No model is asked, and the body is left to its author. It then
+ * an agent. No model is asked, and the body is left to its author; the request
+ * names the command of `trimAfterTrailers` when that would correct it. It then
  * minimizes its dismissed requests as resolved; a failure to do so leaves them
  * dismissed, for the next evaluation that passes to minimize.
  *

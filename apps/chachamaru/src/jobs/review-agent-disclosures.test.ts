@@ -380,6 +380,25 @@ describe(reviewAgentDisclosures, () => {
     expect(body).toContain(`\`\`\`text\n${CLAUDE}\n${CODEX}\n\`\`\``);
   });
 
+  it("names the command that trims the description only while that would correct it", async () => {
+    const github = fakePullRequest();
+    const guidance = "```text\n@chachamaru-bot trim-after-trailers\n```";
+    await github.run();
+    const [review] = github.reviews;
+
+    expect(review?.body).not.toContain("trim-after-trailers");
+
+    github.pull.body = `${FIXED}\n\nA footer.`;
+
+    await expect(github.run()).resolves.toMatchObject({ status: "updated" });
+    expect(github.reviews[0]?.body).toContain(guidance);
+
+    github.pull.body = `${FIXED}\n\n${FIXED}\n\nA footer.`;
+
+    await expect(github.run()).resolves.toMatchObject({ status: "updated" });
+    expect(github.reviews[0]?.body).not.toContain("trim-after-trailers");
+  });
+
   it("fences a value that holds backticks", async () => {
     const github = fakePullRequest();
     github.pull.messages = ["feat: x\n\nAssisted-by: ```@ykzts"];

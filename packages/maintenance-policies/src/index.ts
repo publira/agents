@@ -29,8 +29,6 @@ export {
   readAgentDisclosures,
 } from "./agent-disclosure.ts";
 
-export { isApprovalCommand } from "./approval-command.ts";
-
 export type {
   ApprovalPolicyVerdict,
   AutoMergeInput,
@@ -39,6 +37,10 @@ export type {
 } from "./auto-merge.ts";
 
 export { canAutoMerge } from "./auto-merge.ts";
+
+export type { BotCommand } from "./bot-command.ts";
+
+export { formatBotCommand, isBotCommand } from "./bot-command.ts";
 
 export type { CodexReviewComment, CodexReviewVerdict } from "./codex-review.ts";
 
@@ -220,6 +222,10 @@ export {
   RENOVATE_LOGIN,
   RENOVATE_UPDATE_MARKER,
 } from "./renovate-update.ts";
+
+export type { TrailerTrimVerdict } from "./trailer-trim.ts";
+
+export { evaluateTrailerTrim } from "./trailer-trim.ts";
 
 export type {
   WaitingForReleaseInput,

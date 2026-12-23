@@ -59,8 +59,14 @@ const without = (
   );
 };
 
-// Reads the `Assisted-by` values among lines, whatever the other lines are.
-const disclosuresIn = (lines: readonly string[]): AgentDisclosure[] => {
+/** Whether two lists disclose the same agents and models, in any order. */
+export const areSameDisclosures = (
+  a: readonly AgentDisclosure[],
+  b: readonly AgentDisclosure[]
+): boolean => without(a, b).length === 0 && without(b, a).length === 0;
+
+/** Reads the `Assisted-by` values among lines, whatever the others are. */
+export const disclosuresIn = (lines: readonly string[]): AgentDisclosure[] => {
   const values: string[] = [];
   let open = false;
 
@@ -83,6 +89,15 @@ const disclosuresIn = (lines: readonly string[]): AgentDisclosure[] => {
   return distinct(values.flatMap((value) => parseDisclosure(value) ?? []));
 };
 
+/** Whether every line of a paragraph belongs to a trailer. */
+export const isTrailerBlock = (paragraph: readonly string[]): boolean =>
+  paragraph.every(
+    (line, index) =>
+      TRAILER.test(line) ||
+      CHERRY_PICK.test(line) ||
+      (index > 0 && CONTINUATION.test(line))
+  );
+
 /**
  * Reads the distinct `Assisted-by` values of a commit message's trailer
  * block: its last paragraph, after the subject, when every line of it is a
@@ -98,20 +113,15 @@ export const readAgentDisclosures = (message: string): AgentDisclosure[] => {
 
   const block = lines.slice(blank + 1);
 
-  const isTrailerBlock = block.every(
-    (line, index) =>
-      TRAILER.test(line) ||
-      CHERRY_PICK.test(line) ||
-      (index > 0 && CONTINUATION.test(line))
-  );
-
-  return isTrailerBlock ? disclosuresIn(block) : [];
+  return isTrailerBlock(block) ? disclosuresIn(block) : [];
 };
 
-// The lines of a Markdown text, with those of its fenced code blocks, which
-// may show examples, blanked out as fences: no trailer, and no blank line that
-// would start a paragraph.
-const withoutCode = (text: string): string[] => {
+/**
+ * The lines of a Markdown text, with those of its fenced code blocks, which
+ * may show examples, blanked out as fences: no trailer, and no blank line that
+ * would start a paragraph.
+ */
+export const withoutCode = (text: string): string[] => {
   let fence: string | undefined;
 
   return linesOf(text).map((line) => {
