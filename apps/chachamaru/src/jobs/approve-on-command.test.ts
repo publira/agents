@@ -51,6 +51,8 @@ const fakePullRequest = (initialReviews: Partial<Review>[] = []) => {
 
   /** What GitHub answers for ykzts's permission. */
   const access = { permission: "admin", status: 200 };
+  /** What GitHub answers a dismissal with. */
+  const dismissing = { status: 200 };
 
   const reviews: Review[] = initialReviews.map((review, index) => ({
     body: "",
@@ -78,6 +80,10 @@ const fakePullRequest = (initialReviews: Partial<Review>[] = []) => {
 
     if (review === undefined) {
       return refuse(404);
+    }
+
+    if (action === "dismissals" && dismissing.status !== 200) {
+      return refuse(dismissing.status);
     }
 
     if (action === "dismissals") {
@@ -198,6 +204,7 @@ const fakePullRequest = (initialReviews: Partial<Review>[] = []) => {
   return {
     access,
     after,
+    dismissing,
     dismissals,
     pull,
     reviews,
@@ -443,16 +450,38 @@ describe(approveOnCommand, () => {
     });
   });
 
-  it("does not approve a new head on a redelivered command", async () => {
-    const github = fakePullRequest();
-    await github.run();
+  it("leaves an outdated approval on a redelivery in a dry run", async () => {
+    const github = fakePullRequest([{ body: approvalCommandMarker(50) }]);
     push(github)();
 
-    await expect(github.run()).resolves.toMatchObject({
-      headSha: NEW_HEAD,
+    await expect(github.run({ dryRun: true })).resolves.toMatchObject({
       status: "already-handled",
     });
-    expect(github.reviews).toHaveLength(1);
+    expect(github.writes).toStrictEqual([]);
+  });
+
+  it("takes back an outdated approval on a redelivery when it failed to before", async () => {
+    const github = fakePullRequest();
+    github.after.set("POST /reviews/100/events", push(github));
+    github.dismissing.status = 500;
+
+    await expect(github.run()).rejects.toMatchObject({ status: 500 });
+    expect(github.states()).toStrictEqual(["APPROVED"]);
+
+    github.dismissing.status = 200;
+
+    await expect(github.run()).resolves.toStrictEqual({
+      headSha: HEAD,
+      reason: "the head moved to c0ffee0 meanwhile",
+      review: { created: false, id: 100 },
+      status: "withdrawn",
+    });
+    await expect(github.run()).resolves.toStrictEqual({
+      headSha: NEW_HEAD,
+      reviewId: 100,
+      status: "already-handled",
+    });
+    expect(github.states()).toStrictEqual(["DISMISSED"]);
   });
 
   it.each([

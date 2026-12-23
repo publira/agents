@@ -193,6 +193,43 @@ const findStandingApproval = ({ pullRequest, reviews }: PullRequestState) => {
     : undefined;
 };
 
+const describeMove = (
+  { pullRequest }: PullRequestState,
+  approvedSha: string
+): string | undefined =>
+  pullRequest.headSha === approvedSha
+    ? undefined
+    : `the head moved to ${shortSha(pullRequest.headSha)} meanwhile`;
+
+/**
+ * Dismisses the approval of a commit when the head moved from it or a reason
+ * to ask for changes came up, and returns why. A pull request merged on the
+ * approval has nothing to take back.
+ */
+const withdrawOutdated = async (
+  { octokit, owner, repo, pullNumber }: ApproveOnCommandOptions,
+  state: PullRequestState,
+  approval: { reviewId: number; approvedSha: string }
+): Promise<string | undefined> => {
+  const { reviewId, approvedSha } = approval;
+
+  const reason =
+    describeMove(state, approvedSha) ??
+    (state.pullRequest.open ? findObjection(state) : undefined);
+
+  if (reason !== undefined) {
+    await dismissReview(octokit, {
+      message: `Chachamaru takes back its approval of ${approvedSha}: ${reason}.`,
+      owner,
+      pullNumber,
+      repo,
+      reviewId,
+    });
+  }
+
+  return reason;
+};
+
 const reviewBody = (
   headSha: string,
   { id, author, url }: ApproveOnCommandOptions["comment"]
@@ -218,7 +255,8 @@ const reviewBody = (
  * that a redelivery neither repeats it nor brings back one that was dismissed.
  * The pull request is read again right before the approval is submitted, and
  * after it: when the head moved or a reason to ask for changes came up
- * meanwhile, the bot dismisses the approval.
+ * meanwhile, the bot dismisses the approval. A redelivery makes up for that
+ * when the run that submitted it failed before it could.
  */
 export const approveOnCommand = async (
   options: ApproveOnCommandOptions
@@ -268,6 +306,26 @@ export const approveOnCommand = async (
   const handled = state.reviews.find(({ body }) => body.startsWith(marker));
 
   if (handled !== undefined) {
+    const approvedSha = handled.commitId ?? headSha;
+
+    // The run that submitted it may have failed before it checked.
+    const reason =
+      handled.state === "APPROVED" && !dryRun
+        ? await withdrawOutdated(options, state, {
+            reviewId: handled.id,
+            approvedSha,
+          })
+        : undefined;
+
+    if (reason !== undefined) {
+      return {
+        headSha: approvedSha,
+        review: { created: false, id: handled.id },
+        status: "withdrawn",
+        reason,
+      };
+    }
+
     return { headSha, reviewId: handled.id, status: "already-handled" };
   }
 
@@ -289,11 +347,6 @@ export const approveOnCommand = async (
     return { headSha, status: "would-approve" };
   }
 
-  const describeMove = ({ pullRequest }: PullRequestState) =>
-    pullRequest.headSha === headSha
-      ? undefined
-      : `the head moved to ${shortSha(pullRequest.headSha)} meanwhile`;
-
   let review: { id: number; created: boolean };
 
   try {
@@ -304,7 +357,9 @@ export const approveOnCommand = async (
       // can be submitted between this and the approval.
       confirm: async () => {
         const latest = await readState(options);
-        const reason = describeMove(latest) ?? findRefusal(latest, botLogin);
+
+        const reason =
+          describeMove(latest, headSha) ?? findRefusal(latest, botLogin);
 
         if (reason !== undefined) {
           throw new ApprovalRefusedError(reason);
@@ -328,26 +383,15 @@ export const approveOnCommand = async (
   }
 
   // Also when a concurrent run submitted it: that run may fail before it
-  // checks. A pull request merged on the approval has nothing to take back.
-  const after = await readState(options);
-
-  const reason =
-    describeMove(after) ??
-    (after.pullRequest.open ? findObjection(after) : undefined);
-
-  if (reason === undefined) {
-    return { headSha, review, status: "approved" };
-  }
-
-  await dismissReview(octokit, {
-    message: `Chachamaru takes back its approval of ${headSha}: ${reason}.`,
+  // checks.
+  const reason = await withdrawOutdated(options, await readState(options), {
+    approvedSha: headSha,
     reviewId: review.id,
-    owner,
-    pullNumber,
-    repo,
   });
 
-  return { headSha, reason, review, status: "withdrawn" };
+  return reason === undefined
+    ? { headSha, review, status: "approved" }
+    : { headSha, reason, review, status: "withdrawn" };
 };
 
 /** The fields of a result to log. */

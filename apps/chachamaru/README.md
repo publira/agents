@@ -304,6 +304,6 @@ The approval is a review by the App of the head the command was given for, and n
 
 It answers nothing on the pull request then, so look for the review, and for the reason in the log. It reads the pull request again right before it submits the approval and after it, and dismisses the approval when the head moved or a reason to request changes came up meanwhile.
 
-A comment leads to one approval at most. A redelivery neither repeats it nor brings it back once someone dismissed it, or a push did; comment again to approve the pull request anew.
+A comment leads to one approval at most. A redelivery neither repeats it nor brings it back once someone dismissed it, or a push did, but dismisses one that is outdated, in case the bot failed to at first; comment again to approve the pull request anew.
 
 On a Renovate pull request, such an approval is separate from the bot's [own](#renovate-approval): it makes no precedent for the same update elsewhere, and the bot still approves the update itself when a precedent allows it. Only that approval lets the bot [auto-merge](#renovate-auto-merge) the pull request.
