@@ -47,11 +47,36 @@ export const dismissedEvent = (
 const request = z.object({
   body: z.string().optional(),
   commit_id: z.string().optional(),
+  event: z.string().optional(),
   message: z.string().optional(),
+  query: z.string().optional(),
+  variables: z.object({ id: z.string().optional() }).optional(),
 });
 
 const refuse = (status: number) =>
   Response.json({ message: "Refused" }, { status });
+
+/** A page of a GraphQL connection, the only one. */
+const page = (nodes: unknown[]) => ({
+  nodes,
+  pageInfo: { endCursor: null, hasNextPage: false },
+});
+
+interface FakePull {
+  author: string;
+  body: string;
+  draft: boolean;
+  /** When the body was last edited. */
+  editedAt: string | null;
+  messages: string[];
+  pushedAt: string;
+  /** Whether the repository of its branch still exists. */
+  repository: boolean;
+  sha: string;
+  state: string;
+  /** Commits GitHub counts but does not list. */
+  unlisted: number;
+}
 
 /**
  * publira/agents#70 by ykzts, its reviews, and its comments, kept as GitHub
@@ -60,16 +85,16 @@ const refuse = (status: number) =>
 export const fakeReviewedPullRequest = (
   initialReviews: Partial<FakeReview>[] = []
 ) => {
-  const pull = {
+  const pull: FakePull = {
     author: "ykzts",
     body: "Text.",
     draft: false,
+    editedAt: null,
     messages: ["feat: x"],
     pushedAt: "2026-12-23T06:00:00Z",
     repository: true,
     sha: HEAD,
     state: "open",
-    // Commits GitHub counts but does not list.
     unlisted: 0,
   };
 
@@ -92,9 +117,11 @@ export const fakeReviewedPullRequest = (
   /** The dismissals among the pull request's events. */
   const events: DismissedEvent[] = [];
 
+  /** The IDs of the reviews that are minimized. */
+  const minimized: string[] = [];
   const writes: string[] = [];
   const dismissals: (string | undefined)[] = [];
-  /** Runs once, right after the first write of the given route. */
+  /** Runs once, right after the first REST request of the given route. */
   const after = new Map<string, () => void>();
 
   const answerReview = (
@@ -124,10 +151,49 @@ export const fakeReviewedPullRequest = (
     } else if (method === "DELETE") {
       reviews.splice(reviews.indexOf(review), 1);
     } else {
-      review.state = "APPROVED";
+      review.state =
+        sent.event === "REQUEST_CHANGES" ? "CHANGES_REQUESTED" : "APPROVED";
     }
 
     return Response.json(review);
+  };
+
+  const answerGraphql = ({
+    query = "",
+    variables,
+  }: z.infer<typeof request>): Response => {
+    if (query.includes("minimizeComment")) {
+      minimized.push(variables?.id ?? "");
+
+      return Response.json({
+        data: { minimizeComment: { clientMutationId: null } },
+      });
+    }
+
+    return Response.json({
+      data: {
+        repository: {
+          issueOrPullRequest: { comments: page(comments) },
+          pullRequest: {
+            headRefOid: pull.sha,
+            lastEditedAt: pull.editedAt,
+            reviews: page(
+              reviews.map(({ body, id, state, user }) => ({
+                author: {
+                  __typename: user.login.endsWith("[bot]") ? "Bot" : "User",
+                  login: user.login.replace("[bot]", ""),
+                },
+                fullDatabaseId: String(id),
+                id: String(id),
+                isMinimized: minimized.includes(String(id)),
+                body,
+                state,
+              }))
+            ),
+          },
+        },
+      },
+    });
   };
 
   const answer = (
@@ -165,6 +231,14 @@ export const fakeReviewedPullRequest = (
         });
       }
 
+      case `PATCH ${PULL}`: {
+        pull.body = sent.body ?? pull.body;
+        // After every comment the tests give a command in.
+        pull.editedAt = "2026-12-23T06:30:00Z";
+
+        return Response.json({});
+      }
+
       case `GET ${PULL}/commits`: {
         return Response.json(
           pull.messages.map((message, index) => ({
@@ -182,18 +256,7 @@ export const fakeReviewedPullRequest = (
       }
 
       case "POST /graphql": {
-        return Response.json({
-          data: {
-            repository: {
-              issueOrPullRequest: {
-                comments: {
-                  nodes: comments,
-                  pageInfo: { endCursor: null, hasNextPage: false },
-                },
-              },
-            },
-          },
-        });
+        return answerGraphql(sent);
       }
 
       case `GET ${PULL}/reviews`: {
@@ -238,9 +301,13 @@ export const fakeReviewedPullRequest = (
 
     Object.defineProperty(response, "url", { value: url.href });
 
-    if (method !== "GET" && url.pathname !== "/graphql") {
+    if (url.pathname !== "/graphql") {
       const route = `${method} ${url.pathname.replace(PULL, "")}`;
-      writes.push(route);
+
+      if (method !== "GET") {
+        writes.push(route);
+      }
+
       after.get(route)?.();
       after.delete(route);
     }
@@ -260,6 +327,7 @@ export const fakeReviewedPullRequest = (
     dismissing,
     dismissals,
     events,
+    minimized,
     octokit,
     pull,
     reviews,

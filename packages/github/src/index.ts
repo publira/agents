@@ -127,9 +127,15 @@ export type {
 
 export { ensurePullRequest } from "./pull-request.ts";
 
-export type { PullRequestLocation } from "./pull-request-editor.ts";
+export type {
+  PullRequestLocation,
+  PullRequestRevision,
+} from "./pull-request-editor.ts";
 
-export { getPullRequestBodyEditor } from "./pull-request-editor.ts";
+export {
+  getPullRequestBodyEditor,
+  getPullRequestRevision,
+} from "./pull-request-editor.ts";
 
 export type { RepositoryFileLocation } from "./repository-file.ts";
 

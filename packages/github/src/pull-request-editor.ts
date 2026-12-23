@@ -41,3 +41,45 @@ export const getPullRequestBodyEditor = async (
 
   return editor === null ? null : restLogin(editor);
 };
+
+export interface PullRequestRevision {
+  headSha: string;
+  /** When its body was last edited, unset when nobody edited it. */
+  bodyEditedAt?: Date;
+}
+
+const revisionResponse = z.object({
+  repository: z.object({
+    pullRequest: z.object({
+      headRefOid: z.string(),
+      lastEditedAt: z.coerce.date().nullable(),
+    }),
+  }),
+});
+
+/**
+ * Reads at once which head and which edit of its body a pull request is at,
+ * to tell whether either changed since. Only GraphQL exposes the time of the
+ * edit, in whole seconds, so it needs a token.
+ */
+export const getPullRequestRevision = async (
+  octokit: Octokit,
+  { owner, repo, pullNumber }: PullRequestLocation
+): Promise<PullRequestRevision> => {
+  const response = await octokit.graphql(
+    `query ($owner: String!, $repo: String!, $number: Int!) {
+      repository(owner: $owner, name: $repo) {
+        pullRequest(number: $number) { headRefOid lastEditedAt }
+      }
+    }`,
+    { number: pullNumber, owner, repo }
+  );
+
+  const { headRefOid, lastEditedAt } =
+    revisionResponse.parse(response).repository.pullRequest;
+
+  return {
+    headSha: headRefOid,
+    ...(lastEditedAt !== null && { bodyEditedAt: lastEditedAt }),
+  };
+};

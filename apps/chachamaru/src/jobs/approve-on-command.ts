@@ -1,18 +1,11 @@
-import {
-  dismissReview,
-  getLatestBranchUpdate,
-  getRepositoryPermission,
-} from "@publira/github";
+import { dismissReview, getLatestBranchUpdate } from "@publira/github";
 import type { Octokit } from "@publira/github";
-import {
-  isApprovalCommand,
-  isMaintainerPermission,
-} from "@publira/maintenance-policies";
-import type { AccountRef } from "@publira/maintenance-policies";
 
 import type { LogFields } from "#runtime/log.ts";
 
 import { isCodexReviewApproval } from "./approve-on-codex-review.ts";
+import { findCommandRefusal } from "./command-refusal.ts";
+import type { CommandComment } from "./command-refusal.ts";
 import {
   describeMove,
   findObjection,
@@ -68,13 +61,7 @@ export interface ApproveOnCommandOptions {
   /** The App's bot login, which a command mentions and which approves. */
   botLogin: string;
   /** The new comment on the pull request. */
-  comment: {
-    id: number;
-    body: string;
-    author: AccountRef;
-    url: string;
-    createdAt: Date;
-  };
+  comment: CommandComment;
   /** Decides without submitting a review. */
   dryRun?: boolean;
   /** Replaced in tests; see `ensureReview`. */
@@ -137,10 +124,7 @@ const withdrawOutdated = async (
   return reason;
 };
 
-const reviewBody = (
-  headSha: string,
-  { id, author, url }: ApproveOnCommandOptions["comment"]
-) =>
+const reviewBody = (headSha: string, { id, author, url }: CommandComment) =>
   [
     approvalCommandMarker(id),
     `Approved ${headSha} as \`${author.login}\`, who can write to this repository, asked in ${url}.`,
@@ -149,7 +133,7 @@ const reviewBody = (
 
 /**
  * Approves a pull request because a maintainer said so in a new comment that
- * is nothing but the command; see `isApprovalCommand`. The maintainer may be
+ * is nothing but the command; see `findCommandRefusal`. The maintainer may be
  * its author. No model is asked, and nothing about the changes is checked:
  * GitHub still enforces the required checks and reviews.
  *
@@ -168,33 +152,12 @@ const reviewBody = (
 export const approveOnCommand = async (
   options: ApproveOnCommandOptions
 ): Promise<ApproveOnCommandResult> => {
-  const { octokit, owner, repo, botLogin, comment, dryRun = false } = options;
+  const { octokit, botLogin, comment, dryRun = false } = options;
 
-  if (comment.author.type !== "User") {
-    return { reason: "the comment is not by a person", status: "skipped" };
-  }
+  const commandRefusal = await findCommandRefusal("approve", options);
 
-  if (!isApprovalCommand(comment.body, botLogin)) {
-    return {
-      reason: "the comment is not the command alone",
-      status: "skipped",
-    };
-  }
-
-  const permission = await getRepositoryPermission(octokit, {
-    owner,
-    repo,
-    username: comment.author.login,
-  });
-
-  if (permission === undefined || !isMaintainerPermission(permission)) {
-    return {
-      reason:
-        permission === undefined
-          ? "the author's permission on the repository cannot be read"
-          : "the author cannot write to the repository",
-      status: "skipped",
-    };
+  if (commandRefusal !== undefined) {
+    return { reason: commandRefusal, status: "skipped" };
   }
 
   const state = await readPullRequestState(options);

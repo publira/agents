@@ -8,6 +8,7 @@ import type { WebhookHandlers } from "./receive-webhook.ts";
 import { createReleaseAgeExemptionHandlers } from "./release-age-exemptions.ts";
 import { createReleaseHandlers } from "./releases.ts";
 import { createRenovateUpdateHandlers } from "./renovate-updates.ts";
+import { createTrimCommandHandlers } from "./trim-commands.ts";
 
 /**
  * The handlers the bot runs, by event name. Subscribe the GitHub App to an
@@ -22,5 +23,6 @@ export const webhookHandlers: WebhookHandlers = combineWebhookHandlers(
   createParentIssueHandlers(),
   createReleaseAgeExemptionHandlers(),
   createReleaseHandlers(),
-  createRenovateUpdateHandlers()
+  createRenovateUpdateHandlers(),
+  createTrimCommandHandlers()
 );

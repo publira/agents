@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import { createGitHubClient } from "./client.ts";
 import { fakeGitHub } from "./fake-github.ts";
-import { getPullRequestBodyEditor } from "./pull-request-editor.ts";
+import {
+  getPullRequestBodyEditor,
+  getPullRequestRevision,
+} from "./pull-request-editor.ts";
 
 const editorOf = (editor: { __typename: string; login: string } | null) =>
   fakeGitHub({
@@ -47,4 +50,35 @@ describe(getPullRequestBodyEditor, () => {
       )
     ).resolves.toBe("ykzts");
   });
+});
+
+describe(getPullRequestRevision, () => {
+  it.each([
+    [null, { headSha: "head" }],
+    [
+      "2026-12-23T06:00:00Z",
+      { bodyEditedAt: new Date("2026-12-23T06:00:00Z"), headSha: "head" },
+    ],
+  ])(
+    "reads the head and the last edit of the body at %s",
+    async (lastEditedAt, revision) => {
+      const github = fakeGitHub({
+        "POST /graphql": {
+          data: {
+            repository: { pullRequest: { headRefOid: "head", lastEditedAt } },
+          },
+        },
+      });
+
+      await expect(
+        getPullRequestRevision(
+          createGitHubClient({ fetch: github.fetch }),
+          location
+        )
+      ).resolves.toStrictEqual(revision);
+      expect(github.requests[0]?.body).toMatchObject({
+        variables: { number: 26, owner: "publira", repo: "agents" },
+      });
+    }
+  );
 });
