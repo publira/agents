@@ -193,7 +193,9 @@ writeFileSync("cli-args.json", JSON.stringify(process.argv.slice(2)));
 /**
  * Runs the real `npx` offline, with a cache under `root` and without the npm
  * settings of this machine, such as a prefix or a flag that skips npm's
- * engine checks.
+ * engine checks. It runs on the Node.js of this process: a `node` on the PATH
+ * may be a version manager's, which picks a version from the `devEngines` of
+ * the working directory before npm can check them.
  */
 const runNpx = (root: string, cwd: string, args: readonly string[]) => {
   const env = Object.fromEntries(
@@ -204,6 +206,9 @@ const runNpx = (root: string, cwd: string, args: readonly string[]) => {
     env: {
       ...env,
       HOME: root,
+      PATH: [path.dirname(process.execPath), process.env.PATH].join(
+        path.delimiter
+      ),
       npm_config_cache: path.join(root, "npm-cache"),
       npm_config_offline: "true",
     },
@@ -593,7 +598,7 @@ describe(updateAgentSkills, () => {
 
   it("updates a repository whose devEngines the sandbox does not meet", async () => {
     write(fixture.origin, "package.json", MISMATCHED_MANIFEST);
-    commitAll(fixture.origin, "Pin a Node.js version");
+    const baseSha = commitAll(fixture.origin, "Pin a Node.js version");
 
     const github = fakeGitHub();
     const skillsCli = createSkillsCli(root);
@@ -628,7 +633,8 @@ describe(updateAgentSkills, () => {
         octokit: github.octokit,
         sandbox: sandbox.runner,
       })
-    ).resolves.toMatchObject({
+    ).resolves.toStrictEqual({
+      baseSha,
       // The CLI ran in the clone; what it wrote elsewhere is not committed.
       ignoredPaths: ["cli-args.json"],
       paths: [".agents/skills/ultracite/SKILL.md", "skills-lock.json"],
@@ -636,7 +642,7 @@ describe(updateAgentSkills, () => {
         { change: "updated", name: "ultracite", source: "publira/ultracite" },
       ],
       status: "planned",
-    });
+    } satisfies UpdateAgentSkillsResult);
     expect(unprefixed).toStrictEqual([
       { exitCode: 1, stderr: expect.stringContaining("EBADDEVENGINES") },
     ]);
