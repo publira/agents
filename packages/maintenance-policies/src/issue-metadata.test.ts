@@ -331,6 +331,22 @@ describe(resolveIssueMetadata, () => {
     expect(rejected).toStrictEqual([]);
   });
 
+  it("leaves the fields of a type the issue did not get", () => {
+    const { changes } = resolveIssueMetadata({
+      issue: bare,
+      typeIsSettled: true,
+      vocabulary: {
+        ...vocabulary,
+        fields: [field({ pinnedToTypes: ["Feature"] }), targetDate],
+      },
+      proposal,
+    });
+
+    expect(changes.fields.map(({ field: { name } }) => name)).toStrictEqual([
+      "Target date",
+    ]);
+  });
+
   it("leaves the labels when they changed since it was asked", () => {
     expect(labelsOf([], ["security"])).toStrictEqual([]);
     expect(labelsOf(["security"], [])).toStrictEqual([]);

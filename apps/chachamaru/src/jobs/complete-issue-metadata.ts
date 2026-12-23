@@ -1,3 +1,5 @@
+import { randomInt } from "node:crypto";
+
 import {
   addIssueFieldValues,
   addIssueLabels,
@@ -153,7 +155,8 @@ interface MetadataWrite {
   ) => Promise<void>;
 }
 
-// The type comes before the fields, which it decides the applicability of.
+// The type comes before the fields, whose applicability it decides: they are
+// written for the type GitHub saved, not for the one proposed.
 const WRITES: readonly MetadataWrite[] = [
   {
     kind: "milestone",
@@ -277,7 +280,8 @@ const askClassifier = async (
 };
 
 type Resolve = (
-  issue: IssueMetadata
+  issue: IssueMetadata,
+  typeIsSettled?: boolean
 ) => ReturnType<typeof resolveIssueMetadata>;
 
 interface WrittenMetadata {
@@ -294,8 +298,10 @@ const writeKind = async (
   { kind, select, write }: MetadataWrite,
   before: WrittenMetadata
 ): Promise<WrittenMetadata> => {
+  const typeIsSettled = kind === "fields";
+
   // Nothing of this kind to write, so the issue need not be read again.
-  if (isEmpty(select(resolve(before.issue).changes))) {
+  if (isEmpty(select(resolve(before.issue, typeIsSettled).changes))) {
     return before;
   }
 
@@ -308,7 +314,7 @@ const writeKind = async (
       return before;
     }
 
-    const changes = select(resolve(issue).changes);
+    const changes = select(resolve(issue, typeIsSettled).changes);
 
     await write(octokit, location, changes);
 
@@ -418,8 +424,8 @@ export const completeIssueMetadata = async (
     findIssueMetadataQuestions(asked, defined)
   );
 
-  const resolve: Resolve = (issue) =>
-    resolveIssueMetadata({ asked, issue, proposal, vocabulary });
+  const resolve: Resolve = (issue, typeIsSettled) =>
+    resolveIssueMetadata({ asked, issue, proposal, typeIsSettled, vocabulary });
 
   let written: WrittenMetadata = {
     changes: NO_CHANGES,
@@ -575,18 +581,20 @@ const findCandidates = async (
 };
 
 /**
- * Picks the candidates of a run: the recent ones, then the others from where
- * the run before stopped. Without that, issues that fail every time would
- * keep the ones after them from ever being evaluated.
+ * Picks the candidates of a run: the recent ones, then the others from a
+ * random one on. Nothing records where the run before stopped, which the
+ * function's deadline may have decided rather than the limit. A random start
+ * gives every issue its turn, so ones that fail every time do not keep the
+ * others from being evaluated.
  */
 const pickCandidates = (
   candidates: readonly Candidate[],
   limit: number,
-  run: number
+  random: (max: number) => number
 ): Candidate[] => {
   const recent = candidates.filter((candidate) => candidate.recent);
   const others = candidates.filter((candidate) => !candidate.recent);
-  const start = others.length === 0 ? 0 : (run * limit) % others.length;
+  const start = others.length === 0 ? 0 : random(others.length);
 
   return [...recent, ...others.slice(start), ...others.slice(0, start)].slice(
     0,
@@ -610,6 +618,8 @@ export interface CompleteIssueMetadataEverywhereOptions {
   dryRun?: boolean;
   limit?: number;
   now?: () => number;
+  /** Returns a whole number below `max`; tests pass their own. */
+  random?: (max: number) => number;
   /** Replaced in tests. */
   job?: typeof completeIssueMetadata;
 }
@@ -629,9 +639,12 @@ export const completeIssueMetadataEverywhere = async ({
   dryRun = false,
   limit = RECONCILIATION_LIMIT,
   now = Date.now,
+  random = randomInt,
   job = completeIssueMetadata,
 }: CompleteIssueMetadataEverywhereOptions): Promise<void> => {
-  const run = Math.floor(now() / RECONCILIATION_INTERVAL_MS);
+  const until =
+    Math.floor(now() / RECONCILIATION_INTERVAL_MS) * RECONCILIATION_INTERVAL_MS;
+
   const repositories = await listAppRepositories(app);
 
   const logFor = ({ installationId, owner, repo }: InstallationRepository) =>
@@ -651,7 +664,7 @@ export const completeIssueMetadataEverywhere = async ({
           return await findCandidates(
             await app.getInstallationOctokit(repository.installationId),
             repository,
-            run * RECONCILIATION_INTERVAL_MS
+            until
           );
         } catch (error) {
           logFor(repository)("error", "Issues without metadata not listed", {
@@ -667,7 +680,7 @@ export const completeIssueMetadataEverywhere = async ({
   const candidates = found.flat();
   let evaluated = 0;
 
-  for (const candidate of pickCandidates(candidates, limit, run)) {
+  for (const candidate of pickCandidates(candidates, limit, random)) {
     if (now() + EVALUATION_MS > deadline) {
       break;
     }

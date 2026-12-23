@@ -94,7 +94,7 @@ Right before each write, the bot reads the issue again and writes only what is s
 
 #### Reconciliation
 
-An issue is completed when it is opened. Every six hours, the bot also looks through the open issues for ones that still lack a type, a milestone, or a single select field that applies, because the delivery was missed, a write failed, or the issue is older than this feature. It evaluates at most 25 issues in a run and starts none it might not finish before the function is stopped; the next run goes on from there, so an existing backlog is filled in over several runs without further action.
+An issue is completed when it is opened. Every six hours, the bot also looks through the open issues for ones that still lack a type, a milestone, or a single select field that applies, because the delivery was missed, a write failed, or the issue is older than this feature. It evaluates at most 25 issues in a run and starts none it might not finish before the function is stopped; each run starts with the recently opened ones and then at a random one of the others, so an existing backlog is filled in over several runs without further action, and issues that fail every time do not hold up the rest.
 
 Labels and the other fields may rightly stay empty, and GitHub does not record that the bot decided so. A run therefore asks for them alone only for the issues opened in the six hours before it, which is once for each issue. An older issue that lacks nothing else is left as it is. A dry run asks no model here, since it would ask again about the same issues every six hours; the issues opened during a dry run show in the log what the model proposes.
 

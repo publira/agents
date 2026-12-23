@@ -88,6 +88,8 @@ interface Scenario {
   milestones?: (typeof V1)[];
   /** The routes, as `METHOD /path`, that answer 403. */
   forbidden?: readonly string[];
+  /** The types Priority is pinned to. */
+  pinnedToTypes?: readonly string[];
 }
 
 const patchBody = z.object({
@@ -152,6 +154,7 @@ const setup = ({
   issues = [storedIssue()],
   milestones = [V1, V2],
   forbidden = [],
+  pinnedToTypes = [],
 }: Scenario = {}) => {
   const definitions = { milestones: [...milestones] };
   const routes: string[] = [];
@@ -211,7 +214,12 @@ const setup = ({
         return Response.json({
           data: {
             repository: {
-              issueTypes: { nodes: [] },
+              issueTypes: {
+                nodes: pinnedToTypes.map((name) => ({
+                  name,
+                  pinnedFields: [{ id: PRIORITY.node_id }],
+                })),
+              },
               pinnedIssueFields: { nodes: [] },
             },
           },
@@ -608,6 +616,28 @@ describe(completeIssueMetadata, () => {
     });
   });
 
+  it("leaves the fields of a type whose write failed", async () => {
+    const github = setup({
+      forbidden: [`PATCH ${ISSUE}`],
+      issues: [storedIssue({ milestone: { number: 1, title: "v1" } })],
+      pinnedToTypes: ["Feature"],
+    });
+
+    await expect(
+      completeIssueMetadata({
+        ...options,
+        classifier: classifierOf(),
+        octokit: github.octokit,
+      })
+    ).resolves.toMatchObject({ missing: ["type"], status: "incomplete" });
+    expect(stored(github)).toStrictEqual({
+      fields: [],
+      labels: ["testing"],
+      milestone: 1,
+      type: undefined,
+    });
+  });
+
   it("completes the rest where the App cannot read the fields", async () => {
     const github = setup({ forbidden: ["GET /orgs/publira/issue-fields"] });
 
@@ -768,29 +798,49 @@ describe(completeIssueMetadataEverywhere, () => {
     );
   });
 
-  it("goes on from where the run before stopped", async () => {
-    const issues = [1, 2, 3, 4, 5].map((number) =>
-      storedIssue({ created_at: OLD, number })
-    );
+  it("reaches every issue when the deadline cuts each run short", async () => {
+    const github = setup({
+      issues: [1, 2, 3, 4, 5].map((number) =>
+        storedIssue({ created_at: OLD, number })
+      ),
+    });
 
-    const seen = new Set<unknown>();
+    const first: unknown[] = [];
 
-    for (const run of [0, 1, 2]) {
-      // oxlint-disable-next-line no-await-in-loop -- the runs follow each other
-      const { asked } = await reconcile(setup({ issues }), {
-        limit: 2,
-        now: () => start + run * RECONCILIATION_INTERVAL_MS,
-        deadline: Number.POSITIVE_INFINITY,
+    for (const position of [0, 1, 2, 3, 4]) {
+      let time = start;
+
+      const job = vi.fn<typeof completeIssueMetadata>(() => {
+        time += 700_000;
+
+        return Promise.resolve({ reason: "", status: "left" });
       });
 
-      expect(asked).toHaveLength(2);
+      // oxlint-disable-next-line no-await-in-loop -- the runs follow each other
+      await reconcile(github, {
+        now: () => time,
+        random: () => position,
+        job,
+      });
 
-      for (const [number] of asked) {
-        seen.add(number);
-      }
+      expect(job).toHaveBeenCalledOnce();
+
+      first.push(job.mock.calls[0]?.[0].issueNumber);
     }
 
-    expect(seen.size).toBe(5);
+    expect(first).toStrictEqual([1, 2, 3, 4, 5]);
+  });
+
+  it("evaluates no more issues than the limit", async () => {
+    const github = setup({
+      issues: [1, 2, 3].map((number) =>
+        storedIssue({ created_at: OLD, number })
+      ),
+    });
+
+    const { asked } = await reconcile(github, { limit: 2, random: () => 2 });
+
+    expect(asked.map(([number]) => number)).toStrictEqual([3, 1]);
   });
 
   it("starts no evaluation that may outlast the function", async () => {

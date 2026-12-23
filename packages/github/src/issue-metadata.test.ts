@@ -154,6 +154,23 @@ describe(listOpenIssuesWithMetadata, () => {
     expect(github.requests[0]?.url.searchParams.get("state")).toBe("open");
   });
 
+  it("reads the field values the list leaves out", async () => {
+    const { octokit } = setup({
+      [`GET ${ISSUE}/issue-field-values`]: [priority],
+      [`GET ${REPOSITORY}/issues`]: [
+        issueJson({ issue_field_values: undefined }),
+      ],
+    });
+
+    await expect(
+      listOpenIssuesWithMetadata(octokit, location)
+    ).resolves.toStrictEqual([
+      expect.objectContaining({
+        fieldValues: [{ fieldId: 1, name: "Priority", value: "High" }],
+      }),
+    ]);
+  });
+
   it("lists nothing where issues are turned off", async () => {
     const { octokit } = setup({
       [`GET ${REPOSITORY}/issues`]: Response.json(

@@ -448,6 +448,7 @@ const resolveLabels = (
 export const resolveIssueMetadata = ({
   issue,
   asked = issue,
+  typeIsSettled = false,
   vocabulary,
   proposal,
 }: {
@@ -455,6 +456,12 @@ export const resolveIssueMetadata = ({
   issue: IssueMetadata;
   /** The issue as it was when the proposal was asked for. */
   asked?: IssueMetadata;
+  /**
+   * Whether the issue's type is what it will be, even when it has none, such
+   * as after the write of its type failed. Which fields apply then depends on
+   * that alone, and not on the type it would be given.
+   */
+  typeIsSettled?: boolean;
   vocabulary: IssueMetadataVocabulary;
   proposal?: IssueMetadataProposal;
 }): IssueMetadataResolution => {
@@ -463,7 +470,7 @@ export const resolveIssueMetadata = ({
 
   // Which fields apply depends on the type the issue is getting.
   const fields = resolveFields(
-    { ...issue, type: issue.type ?? type.value },
+    typeIsSettled ? issue : { ...issue, type: issue.type ?? type.value },
     vocabulary,
     proposal
   );

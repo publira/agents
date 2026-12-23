@@ -12,7 +12,7 @@ import { readSettings } from "#runtime/settings.ts";
 // installed on. The webhook handler completes an issue when it is opened;
 // this catches up on a delivery that failed, which GitHub does not retry, and
 // on the issues from before. Each run evaluates a limited number of issues,
-// and the next goes on from there.
+// so a backlog takes several.
 export default defineSchedule({
   // Every 6 hours, at minute 15: `RECONCILIATION_INTERVAL_MS`.
   cron: "15 */6 * * *",

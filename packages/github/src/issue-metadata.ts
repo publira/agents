@@ -182,6 +182,33 @@ const isSameRepository = (a: RepositoryName, b: RepositoryName) =>
   a.repo.toLowerCase() === b.repo.toLowerCase();
 
 /**
+ * The issue as GitHub answered it, with its field values read on their own
+ * when the answer leaves them out: a value must not read as unset.
+ */
+const readIssue = async (
+  octokit: Octokit,
+  data: z.infer<typeof issueResponse>
+): Promise<IssueWithMetadata> => {
+  const issue = issueOf(data);
+
+  if (issue.isPullRequest || data.issue_field_values !== undefined) {
+    return issue;
+  }
+
+  const values = await octokit.paginate(
+    "GET /repos/{owner}/{repo}/issues/{issue_number}/issue-field-values",
+    {
+      issue_number: issue.issueNumber,
+      owner: issue.owner,
+      per_page: 100,
+      repo: issue.repo,
+    }
+  );
+
+  return { ...issue, fieldValues: z.array(fieldValue).parse(values) };
+};
+
+/**
  * Reads an issue with its type, field values, labels, and milestone, or
  * returns `undefined` when it is deleted or was transferred to another
  * repository, where GitHub redirects the request.
@@ -190,42 +217,23 @@ export const getIssueWithMetadata = async (
   octokit: Octokit,
   { owner, repo, issueNumber }: IssueLocation
 ): Promise<IssueWithMetadata | undefined> => {
-  const location = { issue_number: issueNumber, owner, repo };
-
-  const response = await unlessGone(() => octokit.rest.issues.get(location));
+  const response = await unlessGone(() =>
+    octokit.rest.issues.get({ issue_number: issueNumber, owner, repo })
+  );
 
   if (response === undefined) {
     return undefined;
   }
 
-  const { data } = response;
-  const issue = issueOf(issueResponse.parse(data));
+  const data = issueResponse.parse(response.data);
 
-  if (
-    issue.issueNumber !== issueNumber ||
-    !isSameRepository(issue, { owner, repo })
-  ) {
-    return undefined;
-  }
-
-  // A value must not read as unset because the answer left it out.
-  if (!issue.isPullRequest && !("issue_field_values" in data)) {
-    const values = await octokit.paginate(
-      "GET /repos/{owner}/{repo}/issues/{issue_number}/issue-field-values",
-      { ...location, per_page: 100 }
-    );
-
-    return { ...issue, fieldValues: z.array(fieldValue).parse(values) };
-  }
-
-  return issue;
+  return data.number === issueNumber &&
+    isSameRepository(issueLocationOf(data), { owner, repo })
+    ? readIssue(octokit, data)
+    : undefined;
 };
 
-/**
- * Lists a repository's open issues, without its pull requests. An issue whose
- * field values the list leaves out reads as one without any, so read it with
- * {@link getIssueWithMetadata} before deciding on it.
- */
+/** Lists a repository's open issues, without its pull requests. */
 export const listOpenIssuesWithMetadata = async (
   octokit: Octokit,
   { owner, repo }: RepositoryName
@@ -239,9 +247,16 @@ export const listOpenIssuesWithMetadata = async (
     })
   );
 
-  return (listed ?? [])
-    .map((data) => issueOf(issueResponse.parse(data)))
-    .filter(({ isPullRequest }) => !isPullRequest);
+  const issues: IssueWithMetadata[] = [];
+
+  for (const data of z.array(issueResponse).parse(listed ?? [])) {
+    if (data.pull_request === undefined) {
+      // oxlint-disable-next-line no-await-in-loop -- requests nothing for an issue listed with its field values, as GitHub does
+      issues.push(await readIssue(octokit, data));
+    }
+  }
+
+  return issues;
 };
 
 const issueTypes = z.array(
