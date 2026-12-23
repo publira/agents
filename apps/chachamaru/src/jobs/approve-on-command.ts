@@ -1,12 +1,10 @@
 import {
   dismissReview,
-  ensureReview,
   getLatestBranchUpdate,
   getRepositoryPermission,
 } from "@publira/github";
 import type { Octokit } from "@publira/github";
 import {
-  evaluateAgentDisclosures,
   isApprovalCommand,
   isMaintainerPermission,
 } from "@publira/maintenance-policies";
@@ -14,7 +12,18 @@ import type { AccountRef } from "@publira/maintenance-policies";
 
 import type { LogFields } from "#runtime/log.ts";
 
-import { readAgentAssistedPullRequest } from "./read-agent-assisted-pull-request.ts";
+import { isCodexReviewApproval } from "./approve-on-codex-review.ts";
+import {
+  describeMove,
+  findObjection,
+  findRefusal,
+  findStandingApproval,
+  readPullRequestState,
+  shortSha,
+  submitApproval,
+  withdrawalMessage,
+} from "./own-approval.ts";
+import type { PullRequestState } from "./own-approval.ts";
 import type { AgentAssistedPullRequest } from "./read-agent-assisted-pull-request.ts";
 
 /**
@@ -30,7 +39,7 @@ export type ApproveOnCommandResult =
       /**
        * `already-handled`: the bot approved on this very comment before,
        * whatever became of the review. `already-approved`: its approval of the
-       * head stands, on other grounds.
+       * head stands, on another command or as an equivalent update.
        */
       status: "already-handled" | "already-approved";
       headSha: string;
@@ -72,90 +81,6 @@ export interface ApproveOnCommandOptions {
   pendingReviewWait?: number;
 }
 
-interface OwnReview {
-  id: number;
-  body: string;
-  commitId: string | null;
-  state: string;
-}
-
-interface PullRequestState {
-  pullRequest: AgentAssistedPullRequest;
-  /** The reviews the bot submitted, oldest first. */
-  reviews: OwnReview[];
-}
-
-/** Why the approval was not submitted after all. */
-class ApprovalRefusedError extends Error {
-  override name = "ApprovalRefusedError";
-}
-
-const shortSha = (sha: string) => sha.slice(0, 7);
-
-const readState = async (
-  options: ApproveOnCommandOptions
-): Promise<PullRequestState> => {
-  const { octokit, owner, repo, pullNumber, botLogin } = options;
-
-  const [pullRequest, reviews] = await Promise.all([
-    readAgentAssistedPullRequest(octokit, options),
-    octokit.paginate(octokit.rest.pulls.listReviews, {
-      per_page: 100,
-      pull_number: pullNumber,
-      owner,
-      repo,
-    }),
-  ]);
-
-  return {
-    pullRequest,
-    reviews: reviews
-      .filter(
-        ({ state, user }) => user?.login === botLogin && state !== "PENDING"
-      )
-      .map(({ body, commit_id: commitId, id, state }) => ({
-        body,
-        commitId,
-        id,
-        state,
-      })),
-  };
-};
-
-/**
- * Why the bot asks for changes on the pull request, or is about to. An
- * approval would take the place of its request, since GitHub counts only the
- * last of the two from one reviewer.
- */
-const findObjection = ({
-  pullRequest,
-  reviews,
-}: PullRequestState): string | undefined => {
-  if (reviews.some(({ state }) => state === "CHANGES_REQUESTED")) {
-    return "the bot's request for changes is outstanding";
-  }
-
-  return evaluateAgentDisclosures(pullRequest).action === "request"
-    ? "the Assisted-by trailers of its description differ from those of its commits"
-    : undefined;
-};
-
-/** Why the bot does not approve the pull request as it is now. */
-const findRefusal = (
-  state: PullRequestState,
-  botLogin: string
-): string | undefined => {
-  if (state.pullRequest.author === botLogin) {
-    return "the bot opened it, and GitHub refuses an approval by the author";
-  }
-
-  // It also leaves one that is closed or a draft, or whose commits GitHub
-  // does not list in full.
-  const verdict = evaluateAgentDisclosures(state.pullRequest);
-
-  return verdict.action === "leave" ? verdict.reason : findObjection(state);
-};
-
 /**
  * Why the command may not be meant for the head, or `undefined` when the
  * branch was at the head before the comment was written. An event carries no
@@ -183,24 +108,6 @@ const findHeadMismatch = async (
     : `the head ${shortSha(headSha)} was pushed after the comment`;
 };
 
-// The bot's approval of the head, unless a later review of its own, such as a
-// request for changes that was dismissed since, took its place.
-const findStandingApproval = ({ pullRequest, reviews }: PullRequestState) => {
-  const latest = reviews.findLast(({ state }) => state !== "COMMENTED");
-
-  return latest?.state === "APPROVED" && latest.commitId === pullRequest.headSha
-    ? latest
-    : undefined;
-};
-
-const describeMove = (
-  { pullRequest }: PullRequestState,
-  approvedSha: string
-): string | undefined =>
-  pullRequest.headSha === approvedSha
-    ? undefined
-    : `the head moved to ${shortSha(pullRequest.headSha)} meanwhile`;
-
 /**
  * Dismisses the approval of a commit when the head moved from it or a reason
  * to ask for changes came up, and returns why. A pull request merged on the
@@ -219,7 +126,7 @@ const withdrawOutdated = async (
 
   if (reason !== undefined) {
     await dismissReview(octokit, {
-      message: `Chachamaru takes back its approval of ${approvedSha}: ${reason}.`,
+      message: withdrawalMessage(approvedSha, reason),
       owner,
       pullNumber,
       repo,
@@ -261,16 +168,7 @@ const reviewBody = (
 export const approveOnCommand = async (
   options: ApproveOnCommandOptions
 ): Promise<ApproveOnCommandResult> => {
-  const {
-    octokit,
-    owner,
-    repo,
-    pullNumber,
-    botLogin,
-    comment,
-    dryRun = false,
-    pendingReviewWait,
-  } = options;
+  const { octokit, owner, repo, botLogin, comment, dryRun = false } = options;
 
   if (comment.author.type !== "User") {
     return { reason: "the comment is not by a person", status: "skipped" };
@@ -299,7 +197,7 @@ export const approveOnCommand = async (
     };
   }
 
-  const state = await readState(options);
+  const state = await readPullRequestState(options);
   const { headSha } = state.pullRequest;
   const marker = approvalCommandMarker(comment.id);
 
@@ -339,7 +237,9 @@ export const approveOnCommand = async (
 
   const standing = findStandingApproval(state);
 
-  if (standing !== undefined) {
+  // One on Codex's code review goes when Codex reports findings later, which
+  // must not take what the maintainer asked for along.
+  if (standing !== undefined && !isCodexReviewApproval(standing)) {
     return { headSha, reviewId: standing.id, status: "already-approved" };
   }
 
@@ -347,47 +247,34 @@ export const approveOnCommand = async (
     return { headSha, status: "would-approve" };
   }
 
-  let review: { id: number; created: boolean };
+  const submitted = await submitApproval({
+    ...options,
+    body: reviewBody(headSha, comment),
+    reconsider: async () => {
+      const latest = await readPullRequestState(options);
 
-  try {
-    review = await ensureReview(octokit, {
-      body: reviewBody(headSha, comment),
-      commitId: headSha,
-      // The bot's request for changes needs the same pending review, so none
-      // can be submitted between this and the approval.
-      confirm: async () => {
-        const latest = await readState(options);
+      return describeMove(latest, headSha) ?? findRefusal(latest, botLogin);
+    },
+    headSha,
+    marker,
+  });
 
-        const reason =
-          describeMove(latest, headSha) ?? findRefusal(latest, botLogin);
-
-        if (reason !== undefined) {
-          throw new ApprovalRefusedError(reason);
-        }
-      },
-      event: "APPROVE",
-      once: true,
-      reviewer: botLogin,
-      marker,
-      owner,
-      pendingReviewWait,
-      pullNumber,
-      repo,
-    });
-  } catch (error) {
-    if (error instanceof ApprovalRefusedError) {
-      return { headSha, reason: error.message, status: "skipped" };
-    }
-
-    throw error;
+  if ("refusal" in submitted) {
+    return { headSha, reason: submitted.refusal, status: "skipped" };
   }
+
+  const { review } = submitted;
 
   // Also when a concurrent run submitted it: that run may fail before it
   // checks.
-  const reason = await withdrawOutdated(options, await readState(options), {
-    approvedSha: headSha,
-    reviewId: review.id,
-  });
+  const reason = await withdrawOutdated(
+    options,
+    await readPullRequestState(options),
+    {
+      approvedSha: headSha,
+      reviewId: review.id,
+    }
+  );
 
   return reason === undefined
     ? { headSha, review, status: "approved" }

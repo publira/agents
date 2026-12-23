@@ -1,214 +1,29 @@
-import { createGitHubClient } from "@publira/github";
-import { describe, expect, it, vi } from "vitest";
-import { z } from "zod";
+import { describe, expect, it } from "vitest";
 
+import { codexReviewApprovalMarker } from "./approve-on-codex-review.ts";
 import {
   approvalCommandMarker,
   approveOnCommand,
   summarizeApproveOnCommandResult,
 } from "./approve-on-command.ts";
+import {
+  BOT,
+  fakeReviewedPullRequest,
+  HEAD,
+  NEW_HEAD,
+} from "./fake-reviewed-pull-request.ts";
+import type { FakeReview } from "./fake-reviewed-pull-request.ts";
 import { AGENT_DISCLOSURES_MARKER } from "./review-agent-disclosures.ts";
 
-const REPOSITORY = "/repos/publira/agents";
-const PULL = `${REPOSITORY}/pulls/70`;
-const BOT = "chachamaru-bot[bot]";
-const HEAD = "4658aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-const NEW_HEAD = "c0ffee0000000000000000000000000000000000";
 const URL_OF_COMMENT = "https://github.com/publira/agents/pull/70#issuecomment";
 const DISCLOSURE = "Assisted-by: Claude Code:claude-opus-5-5";
 
-interface Review {
-  id: number;
-  body: string;
-  commit_id: string;
-  state: string;
-  user: { login: string };
-}
-
-const request = z.object({
-  body: z.string().optional(),
-  commit_id: z.string().optional(),
-  message: z.string().optional(),
-});
-
-const refuse = (status: number) =>
-  Response.json({ message: "Refused" }, { status });
-
-/** publira/agents#70 by ykzts and its reviews, kept as GitHub keeps them. */
-const fakePullRequest = (initialReviews: Partial<Review>[] = []) => {
-  const pull = {
-    author: "ykzts",
-    body: "Text.",
-    draft: false,
-    messages: ["feat: x"],
-    pushedAt: "2026-12-23T06:00:00Z",
-    repository: true,
-    sha: HEAD,
-    state: "open",
-    // Commits GitHub counts but does not list.
-    unlisted: 0,
-  };
-
-  /** What GitHub answers for ykzts's permission. */
-  const access = { permission: "admin", status: 200 };
-  /** What GitHub answers a dismissal with. */
-  const dismissing = { status: 200 };
-
-  const reviews: Review[] = initialReviews.map((review, index) => ({
-    body: "",
-    commit_id: HEAD,
-    id: index + 1,
-    state: "APPROVED",
-    user: { login: BOT },
-    ...review,
-  }));
-
-  const writes: string[] = [];
-  const dismissals: (string | undefined)[] = [];
-  /** Runs once, right after the first write of the given route. */
-  const after = new Map<string, () => void>();
-
-  const answerReview = (
-    method: string,
-    path: string,
-    sent: z.infer<typeof request>
-  ) => {
-    const { id, action } =
-      /\/reviews\/(?<id>\d+)(?:\/(?<action>\w+))?$/u.exec(path)?.groups ?? {};
-
-    const review = reviews.find((entry) => entry.id === Number(id));
-
-    if (review === undefined) {
-      return refuse(404);
-    }
-
-    if (action === "dismissals" && dismissing.status !== 200) {
-      return refuse(dismissing.status);
-    }
-
-    if (action === "dismissals") {
-      review.state = "DISMISSED";
-      dismissals.push(sent.message);
-    } else if (review.state !== "PENDING") {
-      return refuse(422);
-    } else if (method === "DELETE") {
-      reviews.splice(reviews.indexOf(review), 1);
-    } else {
-      review.state = "APPROVED";
-    }
-
-    return Response.json(review);
-  };
-
-  const answer = (
-    method: string,
-    path: string,
-    sent: z.infer<typeof request>
-  ): Response => {
-    switch (`${method} ${path}`) {
-      case `GET ${REPOSITORY}/collaborators/ykzts/permission`: {
-        return Response.json(
-          { permission: access.permission },
-          { status: access.status }
-        );
-      }
-
-      case `GET ${REPOSITORY}/activity`: {
-        return Response.json([{ after: pull.sha, timestamp: pull.pushedAt }]);
-      }
-
-      case `GET ${PULL}`: {
-        return Response.json({
-          body: pull.body,
-          commits: pull.messages.length + pull.unlisted,
-          draft: pull.draft,
-          head: {
-            ref: "feat/x",
-            repo: pull.repository
-              ? { name: "agents", owner: { login: "publira" } }
-              : null,
-            sha: pull.sha,
-          },
-          labels: [],
-          state: pull.state,
-          user: { login: pull.author },
-        });
-      }
-
-      case `GET ${PULL}/commits`: {
-        return Response.json(
-          pull.messages.map((message, index) => ({
-            commit: { message },
-            sha: index === pull.messages.length - 1 ? pull.sha : `c${index}`,
-          }))
-        );
-      }
-
-      case `GET ${PULL}/reviews`: {
-        return Response.json(reviews);
-      }
-
-      case `POST ${PULL}/reviews`: {
-        if (reviews.some(({ state }) => state === "PENDING")) {
-          return refuse(422);
-        }
-
-        const created = {
-          body: sent.body ?? "",
-          commit_id: sent.commit_id ?? "",
-          id: 100 + reviews.length,
-          state: "PENDING",
-          user: { login: BOT },
-        };
-
-        reviews.push(created);
-
-        return Response.json(created);
-      }
-
-      default: {
-        return answerReview(method, path, sent);
-      }
-    }
-  };
-
-  const fetchImpl = vi.fn<typeof fetch>((input, init) => {
-    const url = new URL(String(input));
-    const method = init?.method ?? "GET";
-
-    const response = answer(
-      method,
-      url.pathname,
-      request.parse(
-        init?.body === undefined ? {} : JSON.parse(String(init.body))
-      )
-    );
-
-    Object.defineProperty(response, "url", { value: url.href });
-
-    if (method !== "GET") {
-      const route = `${method} ${url.pathname.replace(PULL, "")}`;
-      writes.push(route);
-      after.get(route)?.();
-      after.delete(route);
-    }
-
-    return Promise.resolve(response);
-  });
-
-  const octokit = createGitHubClient({
-    fetch: fetchImpl,
-    requestPolicy: { retries: 0 },
-  });
+const fakePullRequest = (initialReviews: Partial<FakeReview>[] = []) => {
+  const github = fakeReviewedPullRequest(initialReviews);
+  const { octokit } = github;
 
   return {
-    access,
-    after,
-    dismissing,
-    dismissals,
-    pull,
-    reviews,
-    writes,
+    ...github,
     /** Handles a delivery of the comment, by default ykzts's command. */
     run: ({
       id = 50,
@@ -232,7 +47,6 @@ const fakePullRequest = (initialReviews: Partial<Review>[] = []) => {
         dryRun,
         octokit,
       }),
-    states: () => reviews.map(({ state }) => state),
   };
 };
 
@@ -409,6 +223,16 @@ describe(approveOnCommand, () => {
       status: "already-approved",
     });
     expect(github.writes).toStrictEqual([]);
+  });
+
+  it("approves a head whose approval stands on Codex's code review alone", async () => {
+    const github = fakePullRequest([{ body: codexReviewApprovalMarker(HEAD) }]);
+
+    await expect(github.run()).resolves.toMatchObject({
+      review: { created: true, id: 101 },
+      status: "approved",
+    });
+    expect(github.states()).toStrictEqual(["APPROVED", "APPROVED"]);
   });
 
   it("changes nothing on a redelivery", async () => {

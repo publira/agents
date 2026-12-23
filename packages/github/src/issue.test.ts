@@ -3,10 +3,12 @@ import { z } from "zod";
 
 import { createGitHubClient } from "./client.ts";
 import { dynamic, fakeGitHub } from "./fake-github.ts";
+import type { Json } from "./fake-github.ts";
 import {
   ensureIssueComment,
   getParentIssue,
   issueLocationOf,
+  listIssueCommentsWithEditors,
   minimizeOutdatedIssueComments,
 } from "./issue.ts";
 
@@ -421,5 +423,92 @@ describe(minimizeOutdatedIssueComments, () => {
       minimizeOutdatedIssueComments(octokit, location)
     ).resolves.toBe(0);
     expect(minimized(github.requests)).toStrictEqual(["IC_1", "IC_2"]);
+  });
+});
+
+/** Lists the comments of publira/agents#51, answered in these pages. */
+const listPages = (...pages: Record<string, Json>[][]) => {
+  const github = fakeGitHub({
+    "POST /graphql": dynamic(({ body: request }) => {
+      const { after } = z
+        .object({ variables: z.object({ after: z.string().nullable() }) })
+        .parse(request).variables;
+
+      const page = Number(after ?? 0);
+
+      return {
+        data: {
+          repository: {
+            issueOrPullRequest: {
+              comments: {
+                nodes: pages[page] ?? [],
+                pageInfo: {
+                  endCursor: String(page + 1),
+                  hasNextPage: page + 1 < pages.length,
+                },
+              },
+            },
+          },
+        },
+      };
+    }),
+  });
+
+  return listIssueCommentsWithEditors(
+    createGitHubClient({ fetch: github.fetch }),
+    { issueNumber: 51, owner: "publira", repo: "agents" }
+  );
+};
+
+describe(listIssueCommentsWithEditors, () => {
+  const node = {
+    author: { __typename: "User", login: "ykzts" },
+    body: "Text.",
+    editor: null,
+    fullDatabaseId: "7981927768",
+    lastEditedAt: null,
+    url: "https://github.com/publira/agents/pull/51#issuecomment-7981927768",
+  };
+
+  const comment = {
+    author: { id: undefined, login: "ykzts" },
+    body: node.body,
+    editor: null,
+    id: 7_981_927_768,
+    url: node.url,
+  };
+
+  it("returns each comment of every page with its author and last editor", async () => {
+    const edited = {
+      ...node,
+      author: {
+        __typename: "Bot",
+        databaseId: 199_175_422,
+        login: "chatgpt-codex-connector",
+      },
+      editor: { __typename: "User", login: "yykamei" },
+      lastEditedAt: "2026-12-23T06:16:34Z",
+    };
+
+    await expect(listPages([node], [edited])).resolves.toStrictEqual([
+      comment,
+      {
+        ...comment,
+        author: { id: 199_175_422, login: "chatgpt-codex-connector[bot]" },
+        editor: "yykamei",
+      },
+    ]);
+  });
+
+  it("tells an edit by a deleted account from no edit", async () => {
+    await expect(
+      listPages([
+        { ...node, author: null },
+        { ...node, lastEditedAt: "2026-12-23T06:16:34Z" },
+      ])
+    ).resolves.toStrictEqual([
+      { ...comment, author: null },
+      { ...comment, editor: "ghost" },
+    ]);
   });
 });

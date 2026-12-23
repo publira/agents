@@ -1,0 +1,269 @@
+// A stand-in for the GitHub API in the tests of the jobs that approve a pull
+// request on somebody else's word.
+import { createGitHubClient } from "@publira/github";
+import { vi } from "vitest";
+import { z } from "zod";
+
+const REPOSITORY = "/repos/publira/agents";
+const PULL = `${REPOSITORY}/pulls/70`;
+
+export const BOT = "chachamaru-bot[bot]";
+export const HEAD = "4658aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+export const NEW_HEAD = "c0ffee0000000000000000000000000000000000";
+
+export interface FakeReview {
+  id: number;
+  body: string;
+  commit_id: string;
+  state: string;
+  user: { login: string };
+}
+
+export interface FakeComment {
+  author: { __typename: string; databaseId?: number; login: string } | null;
+  body: string;
+  editor: { __typename: string; login: string } | null;
+  fullDatabaseId: string;
+  lastEditedAt: string | null;
+  url: string;
+}
+
+export interface DismissedEvent {
+  actor: { login: string } | null;
+  dismissed_review: { review_id: number };
+  event: "review_dismissed";
+}
+
+/** The event of a review's dismissal, by an account deleted since if `null`. */
+export const dismissedEvent = (
+  reviewId: number,
+  login: string | null
+): DismissedEvent => ({
+  actor: login === null ? null : { login },
+  dismissed_review: { review_id: reviewId },
+  event: "review_dismissed",
+});
+
+const request = z.object({
+  body: z.string().optional(),
+  commit_id: z.string().optional(),
+  message: z.string().optional(),
+});
+
+const refuse = (status: number) =>
+  Response.json({ message: "Refused" }, { status });
+
+/**
+ * publira/agents#70 by ykzts, its reviews, and its comments, kept as GitHub
+ * keeps them.
+ */
+export const fakeReviewedPullRequest = (
+  initialReviews: Partial<FakeReview>[] = []
+) => {
+  const pull = {
+    author: "ykzts",
+    body: "Text.",
+    draft: false,
+    messages: ["feat: x"],
+    pushedAt: "2026-12-23T06:00:00Z",
+    repository: true,
+    sha: HEAD,
+    state: "open",
+    // Commits GitHub counts but does not list.
+    unlisted: 0,
+  };
+
+  /** What GitHub answers for ykzts's permission. */
+  const access = { permission: "admin", status: 200 };
+  /** What GitHub answers a dismissal with. */
+  const dismissing = { status: 200 };
+
+  const reviews: FakeReview[] = initialReviews.map((review, index) => ({
+    body: "",
+    commit_id: HEAD,
+    id: index + 1,
+    state: "APPROVED",
+    user: { login: BOT },
+    ...review,
+  }));
+
+  /** The comments on the pull request, as GraphQL returns them. */
+  const comments: FakeComment[] = [];
+  /** The dismissals among the pull request's events. */
+  const events: DismissedEvent[] = [];
+
+  const writes: string[] = [];
+  const dismissals: (string | undefined)[] = [];
+  /** Runs once, right after the first write of the given route. */
+  const after = new Map<string, () => void>();
+
+  const answerReview = (
+    method: string,
+    path: string,
+    sent: z.infer<typeof request>
+  ) => {
+    const { id, action } =
+      /\/reviews\/(?<id>\d+)(?:\/(?<action>\w+))?$/u.exec(path)?.groups ?? {};
+
+    const review = reviews.find((entry) => entry.id === Number(id));
+
+    if (review === undefined) {
+      return refuse(404);
+    }
+
+    if (action === "dismissals" && dismissing.status !== 200) {
+      return refuse(dismissing.status);
+    }
+
+    if (action === "dismissals") {
+      review.state = "DISMISSED";
+      dismissals.push(sent.message);
+      events.push(dismissedEvent(review.id, BOT));
+    } else if (review.state !== "PENDING") {
+      return refuse(422);
+    } else if (method === "DELETE") {
+      reviews.splice(reviews.indexOf(review), 1);
+    } else {
+      review.state = "APPROVED";
+    }
+
+    return Response.json(review);
+  };
+
+  const answer = (
+    method: string,
+    path: string,
+    sent: z.infer<typeof request>
+  ): Response => {
+    switch (`${method} ${path}`) {
+      case `GET ${REPOSITORY}/collaborators/ykzts/permission`: {
+        return Response.json(
+          { permission: access.permission },
+          { status: access.status }
+        );
+      }
+
+      case `GET ${REPOSITORY}/activity`: {
+        return Response.json([{ after: pull.sha, timestamp: pull.pushedAt }]);
+      }
+
+      case `GET ${PULL}`: {
+        return Response.json({
+          body: pull.body,
+          commits: pull.messages.length + pull.unlisted,
+          draft: pull.draft,
+          head: {
+            ref: "feat/x",
+            repo: pull.repository
+              ? { name: "agents", owner: { login: "publira" } }
+              : null,
+            sha: pull.sha,
+          },
+          labels: [],
+          state: pull.state,
+          user: { login: pull.author },
+        });
+      }
+
+      case `GET ${PULL}/commits`: {
+        return Response.json(
+          pull.messages.map((message, index) => ({
+            commit: { message },
+            sha: index === pull.messages.length - 1 ? pull.sha : `c${index}`,
+          }))
+        );
+      }
+
+      case `GET ${REPOSITORY}/issues/70/events`: {
+        return Response.json([
+          { actor: { login: "ykzts" }, event: "labeled" },
+          ...events,
+        ]);
+      }
+
+      case "POST /graphql": {
+        return Response.json({
+          data: {
+            repository: {
+              issueOrPullRequest: {
+                comments: {
+                  nodes: comments,
+                  pageInfo: { endCursor: null, hasNextPage: false },
+                },
+              },
+            },
+          },
+        });
+      }
+
+      case `GET ${PULL}/reviews`: {
+        return Response.json(reviews);
+      }
+
+      case `POST ${PULL}/reviews`: {
+        if (reviews.some(({ state }) => state === "PENDING")) {
+          return refuse(422);
+        }
+
+        const created = {
+          body: sent.body ?? "",
+          commit_id: sent.commit_id ?? "",
+          id: 100 + reviews.length,
+          state: "PENDING",
+          user: { login: BOT },
+        };
+
+        reviews.push(created);
+
+        return Response.json(created);
+      }
+
+      default: {
+        return answerReview(method, path, sent);
+      }
+    }
+  };
+
+  const fetchImpl = vi.fn<typeof fetch>((input, init) => {
+    const url = new URL(String(input));
+    const method = init?.method ?? "GET";
+
+    const response = answer(
+      method,
+      url.pathname,
+      request.parse(
+        init?.body === undefined ? {} : JSON.parse(String(init.body))
+      )
+    );
+
+    Object.defineProperty(response, "url", { value: url.href });
+
+    if (method !== "GET" && url.pathname !== "/graphql") {
+      const route = `${method} ${url.pathname.replace(PULL, "")}`;
+      writes.push(route);
+      after.get(route)?.();
+      after.delete(route);
+    }
+
+    return Promise.resolve(response);
+  });
+
+  const octokit = createGitHubClient({
+    fetch: fetchImpl,
+    requestPolicy: { retries: 0 },
+  });
+
+  return {
+    access,
+    after,
+    comments,
+    dismissing,
+    dismissals,
+    events,
+    octokit,
+    pull,
+    reviews,
+    writes,
+    states: () => reviews.map(({ state }) => state),
+  };
+};

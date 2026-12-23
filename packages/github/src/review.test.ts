@@ -6,6 +6,7 @@ import { dynamic, fakeGitHub } from "./fake-github.ts";
 import {
   dismissReview,
   ensureReview,
+  listReviewDismissals,
   listStandingChangeRequests,
   minimizeDismissedReviews,
   minimizeOutdatedReviews,
@@ -731,5 +732,34 @@ describe(minimizeDismissedReviews, () => {
       )
     ).resolves.toBe(0);
     expect(minimized(github.requests)).toStrictEqual([]);
+  });
+});
+
+describe(listReviewDismissals, () => {
+  it("tells who dismissed each review", async () => {
+    const dismissed = { event: "review_dismissed" };
+
+    const github = fakeGitHub({
+      "GET /repos/publira/agents/issues/7/events": [
+        { actor: { login: "ykzts" }, event: "labeled" },
+        {
+          ...dismissed,
+          actor: { login: bot },
+          dismissed_review: { review_id: 1, state: "changes_requested" },
+        },
+        { ...dismissed, actor: null, dismissed_review: { review_id: 2 } },
+      ],
+    });
+
+    await expect(
+      listReviewDismissals(createGitHubClient({ fetch: github.fetch }), {
+        owner: "publira",
+        pullNumber: 7,
+        repo: "agents",
+      })
+    ).resolves.toStrictEqual([
+      { dismissedBy: bot, reviewId: 1 },
+      { dismissedBy: undefined, reviewId: 2 },
+    ]);
   });
 });

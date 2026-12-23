@@ -2,6 +2,10 @@ import type { Octokit } from "@publira/github";
 import { z } from "zod";
 
 import {
+  approveOnCodexReview,
+  summarizeApproveOnCodexReviewResult,
+} from "#jobs/approve-on-codex-review.ts";
+import {
   labelAgentAssistedPullRequest,
   summarizeLabelAgentAssistedPullRequestResult,
 } from "#jobs/label-agent-assisted-pull-request.ts";
@@ -42,6 +46,7 @@ const isReviewed = ({
   (action === "edited" && changes?.body !== undefined);
 
 export interface AgentAssistedPullRequestHandlerOptions {
+  approve: typeof approveOnCodexReview;
   label: typeof labelAgentAssistedPullRequest;
   read: typeof readAgentAssistedPullRequest;
   review: typeof reviewAgentDisclosures;
@@ -54,10 +59,14 @@ export interface AgentAssistedPullRequestHandlerOptions {
  * name. It labels one `ai-assisted`, and takes the label off when its commits
  * no longer disclose an agent. Then it requests changes while the body does
  * not end with the disclosures of the commits. Both jobs decide from one read
- * of the pull request, and each runs whether or not the other fails. Tests
- * replace the jobs.
+ * of the pull request. Last, it looks again at Codex's code review, whose
+ * clean result may have waited for the disclosures or for the pull request to
+ * leave the draft state; it does so in this handler because the bot has to
+ * dismiss its request for changes first. Each job runs whether or not another
+ * fails. Tests replace the jobs.
  */
 export const createAgentAssistedPullRequestHandlers = ({
+  approve = approveOnCodexReview,
   label = labelAgentAssistedPullRequest,
   read = readAgentAssistedPullRequest,
   review = reviewAgentDisclosures,
@@ -146,6 +155,17 @@ export const createAgentAssistedPullRequestHandlers = ({
             reviewer: await app.getBotLogin(),
           })
         )
+    );
+
+    await run("approve-on-codex-review", "Codex review", async ({ octokit }) =>
+      summarizeApproveOnCodexReviewResult(
+        await approve({
+          ...location,
+          botLogin: await app.getBotLogin(),
+          dryRun,
+          octokit,
+        })
+      )
     );
   },
 });

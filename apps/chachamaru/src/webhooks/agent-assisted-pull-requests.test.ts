@@ -2,6 +2,7 @@ import { createGitHubClient } from "@publira/github";
 import type { GitHubApp, WebhookDelivery } from "@publira/github";
 import { describe, expect, it, vi } from "vitest";
 
+import type { approveOnCodexReview } from "#jobs/approve-on-codex-review.ts";
 import type { labelAgentAssistedPullRequest } from "#jobs/label-agent-assisted-pull-request.ts";
 import type { readAgentAssistedPullRequest } from "#jobs/read-agent-assisted-pull-request.ts";
 import type { reviewAgentDisclosures } from "#jobs/review-agent-disclosures.ts";
@@ -28,6 +29,13 @@ const forbidden = () =>
 
 const setup = ({
   dryRun = false,
+  approve = vi.fn<typeof approveOnCodexReview>(() =>
+    Promise.resolve({
+      headSha: "head",
+      reason: "Codex posted no review summary",
+      status: "skipped",
+    })
+  ),
   label = vi.fn<typeof labelAgentAssistedPullRequest>(() =>
     Promise.resolve({ commits: 2, status: "added" })
   ),
@@ -54,11 +62,13 @@ const setup = ({
   return {
     context: { app, deadline: 0, log: vi.fn<Log>() },
     handlers: createAgentAssistedPullRequestHandlers({
+      approve,
       label,
       read,
       review,
       readSettings: () => ({ dryRun, renovateAutoMerge: false }),
     }),
+    approve,
     label,
     read,
     review,
@@ -157,13 +167,70 @@ describe(createAgentAssistedPullRequestHandlers, () => {
     ["labeled", undefined],
     ["edited", { title: { from: "Old" } }],
   ])("leaves a pull request alone on %s with %o", async (action, changes) => {
-    const { context, handlers, label, read, review } = setup();
+    const { approve, context, handlers, label, read, review } = setup();
 
     await handlers.pull_request(delivery(action, changes), context);
 
     expect(read).not.toHaveBeenCalled();
     expect(label).not.toHaveBeenCalled();
     expect(review).not.toHaveBeenCalled();
+    expect(approve).not.toHaveBeenCalled();
+  });
+
+  it("looks at Codex's review again once the disclosures are settled", async () => {
+    const steps: string[] = [];
+
+    const { approve, context, handlers } = setup({
+      approve: vi.fn<typeof approveOnCodexReview>(() => {
+        steps.push("approve");
+
+        return Promise.resolve({
+          headSha: "head",
+          review: { created: true, id: 9 },
+          status: "approved",
+          summaryId: 60,
+        });
+      }),
+      dryRun: true,
+      review: vi.fn<typeof reviewAgentDisclosures>(async () => {
+        await Promise.resolve();
+        steps.push("review");
+
+        return {
+          commits: 2,
+          headSha: "head",
+          reason: "no commit discloses an agent",
+          reviews: [5],
+          status: "dismissed",
+        };
+      }),
+    });
+
+    await handlers.pull_request(
+      delivery("edited", { body: { from: "Old." } }),
+      context
+    );
+
+    expect(steps).toStrictEqual(["review", "approve"]);
+    expect(approve).toHaveBeenCalledWith({
+      botLogin: BOT,
+      dryRun: true,
+      owner: "publira",
+      pullNumber: 70,
+      repo: "agents",
+      octokit,
+    });
+    expect(context.log).toHaveBeenLastCalledWith(
+      "info",
+      "Codex review evaluated",
+      expect.objectContaining({
+        ...fields,
+        codexSummary: 60,
+        job: "approve-on-codex-review",
+        review: 9,
+        status: "approved",
+      })
+    );
   });
 
   it("logs a failed label and still reviews", async () => {
@@ -202,7 +269,7 @@ describe(createAgentAssistedPullRequestHandlers, () => {
 
     await handlers.pull_request(delivery("reopened"), context);
 
-    expect(context.log).toHaveBeenCalledExactlyOnceWith(
+    expect(context.log).toHaveBeenCalledWith(
       "warn",
       "Agent disclosures evaluated",
       expect.objectContaining({
@@ -213,7 +280,7 @@ describe(createAgentAssistedPullRequestHandlers, () => {
     );
   });
 
-  it("logs a failed read for both jobs", async () => {
+  it("logs a failed read for every job", async () => {
     const { context, handlers, read } = setup({
       read: vi.fn<typeof readAgentAssistedPullRequest>(forbidden),
     });
@@ -224,6 +291,7 @@ describe(createAgentAssistedPullRequestHandlers, () => {
     expect(context.log.mock.calls.map(([, message]) => message)).toStrictEqual([
       "Agent assistance label evaluation failed",
       "Agent disclosures evaluation failed",
+      "Codex review evaluation failed",
     ]);
   });
 });
