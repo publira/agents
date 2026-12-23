@@ -33,6 +33,9 @@ import type { UpdateAgentSkillsResult } from "./update-agent-skills.ts";
 // Where the job clones the repository in its sandbox.
 const SANDBOX_WORKTREE = "/tmp/repository";
 
+// The directory npm takes for its project in the sandbox.
+const SANDBOX_NPM_PREFIX = "/tmp";
+
 const lockFile = (hashes: Record<string, string>) =>
   `${JSON.stringify(
     {
@@ -147,11 +150,83 @@ const updatedTree = (root: string, origin: string) => {
     });
 };
 
+// A project that asks for a Node.js version no machine running this has.
+const MISMATCHED_MANIFEST = `${JSON.stringify(
+  {
+    devEngines: {
+      runtime: { name: "node", onFail: "download", version: "0.0.1" },
+    },
+    name: "publira",
+    private: true,
+  },
+  null,
+  2
+)}\n`;
+
+/**
+ * A package in place of the skills CLI, which updates one skill of the
+ * project in its working directory and records its arguments there.
+ */
+const createSkillsCli = (root: string) => {
+  const cli = path.join(root, "skills-cli");
+
+  write(
+    cli,
+    "package.json",
+    JSON.stringify({ bin: "cli.mjs", name: "skills", version: "0.0.0" })
+  );
+  write(
+    cli,
+    "cli.mjs",
+    `#!/usr/bin/env node
+import { writeFileSync } from "node:fs";
+writeFileSync(".agents/skills/ultracite/SKILL.md", "# Ultracite\\n\\nv2\\n");
+writeFileSync("skills-lock.json", ${JSON.stringify(lockFile({ ultracite: "u2" }))});
+writeFileSync("cli-args.json", JSON.stringify(process.argv.slice(2)));
+`
+  );
+  chmodSync(path.join(cli, "cli.mjs"), 0o755);
+
+  return cli;
+};
+
+/**
+ * Runs the real `npx` offline, with a cache under `root` and without the npm
+ * settings of this machine, such as a prefix or a flag that skips npm's
+ * engine checks. It runs on the Node.js of this process: a `node` on the PATH
+ * may be a version manager's, which picks a version from the `devEngines` of
+ * the working directory before npm can check them.
+ */
+const runNpx = (root: string, cwd: string, args: readonly string[]) => {
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => !/^npm_/iu.test(name))
+  );
+
+  const result = spawnSync("npx", args, {
+    env: {
+      ...env,
+      HOME: root,
+      PATH: [path.dirname(process.execPath), process.env.PATH].join(
+        path.delimiter
+      ),
+      npm_config_cache: path.join(root, "npm-cache"),
+      npm_config_offline: "true",
+    },
+    encoding: "utf-8",
+    cwd,
+  });
+
+  return { exitCode: result.status ?? 1, stderr: result.stderr };
+};
+
 interface LocalSandboxOptions {
   root: string;
   origin: string;
   /** Replaces the skills CLI. */
-  update?: (worktree: string) => { exitCode: number; stderr?: string };
+  update?: (
+    worktree: string,
+    command: SandboxCommand
+  ) => { exitCode: number; stderr?: string };
   cloneExitCode?: number;
 }
 
@@ -186,7 +261,7 @@ const localSandbox = ({
         return Promise.resolve({
           stderr: "",
           stdout: "",
-          ...update(worktree),
+          ...update(worktree, command),
         });
       }
 
@@ -424,7 +499,15 @@ describe(updateAgentSkills, () => {
     } satisfies UpdateAgentSkillsResult);
     expect(github.writes).toStrictEqual([]);
     expect(sandbox.commands.find(({ cmd }) => cmd === "npx")).toStrictEqual({
-      args: ["-y", `skills@${SKILLS_VERSION}`, "update", "-p", "-y"],
+      args: [
+        "--prefix",
+        SANDBOX_NPM_PREFIX,
+        "-y",
+        `skills@${SKILLS_VERSION}`,
+        "update",
+        "-p",
+        "-y",
+      ],
       cmd: "npx",
       cwd: SANDBOX_WORKTREE,
       env: { CI: "true", NO_COLOR: "1" },
@@ -505,13 +588,70 @@ describe(updateAgentSkills, () => {
     });
     expect(body(`POST ${repository}/pulls`)).toMatchObject({
       base: "main",
-      body: expect.stringContaining(
-        "| `canvas` | `publira/canvas` | added |\n| `ultracite` | `publira/ultracite` | updated |"
+      body: expect.stringMatching(
+        /`npx --prefix \/tmp -y skills@[\d.]+ update -p -y`[\s\S]*\| `canvas` \| `publira\/canvas` \| added \|\n\| `ultracite` \| `publira\/ultracite` \| updated \|/u
       ),
       head: SKILLS_UPDATE_BRANCH,
       title: "chore(skills): update agent skills",
     });
   });
+
+  it("updates a repository whose devEngines the sandbox does not meet", async () => {
+    write(fixture.origin, "package.json", MISMATCHED_MANIFEST);
+    const baseSha = commitAll(fixture.origin, "Pin a Node.js version");
+
+    const github = fakeGitHub();
+    const skillsCli = createSkillsCli(root);
+    const unprefixed: ReturnType<typeof runNpx>[] = [];
+
+    const sandbox = localSandbox({
+      origin: fixture.origin,
+      update: (worktree, { args = [] }) => {
+        const npxArgs = args.map((arg) =>
+          arg === `skills@${SKILLS_VERSION}` ? `file:${skillsCli}` : arg
+        );
+
+        const prefix = npxArgs.indexOf("--prefix");
+
+        // Without the prefix, npm refuses the repository's devEngines.
+        unprefixed.push(runNpx(root, worktree, npxArgs.toSpliced(prefix, 2)));
+
+        return runNpx(
+          root,
+          worktree,
+          // The sandbox's /tmp is the directory above the clone here.
+          npxArgs.with(prefix + 1, path.dirname(worktree))
+        );
+      },
+      root,
+    });
+
+    await expect(
+      updateAgentSkills({
+        ...location,
+        dryRun: true,
+        octokit: github.octokit,
+        sandbox: sandbox.runner,
+      })
+    ).resolves.toStrictEqual({
+      baseSha,
+      // The CLI ran in the clone; what it wrote elsewhere is not committed.
+      ignoredPaths: ["cli-args.json"],
+      paths: [".agents/skills/ultracite/SKILL.md", "skills-lock.json"],
+      skills: [
+        { change: "updated", name: "ultracite", source: "publira/ultracite" },
+      ],
+      status: "planned",
+    } satisfies UpdateAgentSkillsResult);
+    expect(unprefixed).toStrictEqual([
+      { exitCode: 1, stderr: expect.stringContaining("EBADDEVENGINES") },
+    ]);
+    expect(
+      JSON.parse(
+        readFileSync(path.join(sandbox.worktree, "cli-args.json"), "utf-8")
+      )
+    ).toStrictEqual(["update", "-p", "-y"]);
+  }, 60_000);
 
   it("uploads a binary file the update writes", async () => {
     const github = fakeGitHub();
