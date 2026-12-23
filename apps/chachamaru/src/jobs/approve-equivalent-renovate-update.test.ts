@@ -424,6 +424,7 @@ const reviewNode = (
   fields: JsonObject = {}
 ): JsonObject => ({
   author: { __typename: "Bot", login: "chachamaru-bot" },
+  body: "",
   fullDatabaseId: String(databaseId),
   id,
   isMinimized: false,

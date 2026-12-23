@@ -29,6 +29,8 @@ const reviewRequest = z.object({
   body: z.string().optional(),
   commit_id: z.string().optional(),
   message: z.string().optional(),
+  query: z.string().optional(),
+  variables: z.object({ id: z.string().optional() }).optional(),
 });
 
 /** publira/agents#70 and its reviews, kept as GitHub keeps them. */
@@ -46,9 +48,57 @@ const fakePullRequest = () => {
   const reviews: Review[] = [];
   const writes: string[] = [];
   const dismissals: (string | undefined)[] = [];
+  /** The IDs of the reviews hidden as resolved, in order. */
+  const hidden: number[] = [];
   /** Runs once, right after the first write of the given route. */
   const after = new Map<string, () => void>();
   let dismissStatus = 200;
+  let minimizeStatus = 200;
+
+  const answerGraphql = ({
+    query = "",
+    variables,
+  }: z.infer<typeof reviewRequest>): Response => {
+    if (query.includes("minimizeComment")) {
+      if (minimizeStatus !== 200) {
+        return Response.json(
+          { message: "Refused" },
+          { status: minimizeStatus }
+        );
+      }
+
+      if (query.includes("classifier: RESOLVED")) {
+        hidden.push(Number(variables?.id));
+      }
+
+      return Response.json({
+        data: { minimizeComment: { clientMutationId: null } },
+      });
+    }
+
+    return Response.json({
+      data: {
+        repository: {
+          pullRequest: {
+            reviews: {
+              nodes: reviews.map(({ body, id, state, user }) => ({
+                author: {
+                  __typename: user.login.endsWith("[bot]") ? "Bot" : "User",
+                  login: user.login.replace("[bot]", ""),
+                },
+                fullDatabaseId: String(id),
+                id: String(id),
+                isMinimized: hidden.includes(id),
+                body,
+                state,
+              })),
+              pageInfo: { endCursor: null, hasNextPage: false },
+            },
+          },
+        },
+      },
+    });
+  };
 
   const answer = (
     method: string,
@@ -59,6 +109,10 @@ const fakePullRequest = () => {
       /\/reviews\/(?<id>\d+)(?:\/(?<action>\w+))?$/u.exec(path)?.groups ?? {};
 
     const review = reviews.find((entry) => entry.id === Number(id));
+
+    if (path === "/graphql") {
+      return answerGraphql(request);
+    }
 
     if (path === PULL) {
       return Response.json({
@@ -131,17 +185,17 @@ const fakePullRequest = () => {
     const url = new URL(String(input));
     const method = init?.method ?? "GET";
 
-    const response = answer(
-      method,
-      url.pathname,
-      reviewRequest.parse(
-        init?.body === undefined ? {} : JSON.parse(String(init.body))
-      )
+    const request = reviewRequest.parse(
+      init?.body === undefined ? {} : JSON.parse(String(init.body))
     );
+
+    const response = answer(method, url.pathname, request);
 
     Object.defineProperty(response, "url", { value: url.href });
 
-    if (method !== "GET") {
+    const isQuery = request.query?.startsWith("query") ?? false;
+
+    if (method !== "GET" && !isQuery) {
       const route = `${method} ${url.pathname.replace(PULL, "")}`;
       writes.push(route);
       after.get(route)?.();
@@ -156,11 +210,15 @@ const fakePullRequest = () => {
   return {
     after,
     dismissals,
+    hidden,
     pull,
     reviews,
     writes,
     refuseDismissals: (status: number) => {
       dismissStatus = status;
+    },
+    refuseMinimizing: (status: number) => {
+      minimizeStatus = status;
     },
     /** Handles a delivery: reads the pull request, then runs the job. */
     async run({ dryRun = false } = {}) {
@@ -218,6 +276,94 @@ describe(reviewAgentDisclosures, () => {
     expect(github.states()).toStrictEqual(["DISMISSED", "CHANGES_REQUESTED"]);
   });
 
+  it("hides the dismissed request once, and it stays hidden on a regression", async () => {
+    const github = fakePullRequest();
+    await github.run();
+
+    github.pull.body = FIXED;
+
+    await expect(github.run()).resolves.toMatchObject({
+      resolvedReviews: { minimized: 1 },
+      status: "dismissed",
+    });
+    await expect(github.run()).resolves.toMatchObject({
+      resolvedReviews: { minimized: 0 },
+      status: "left",
+    });
+
+    github.pull.body = "Text.";
+    await github.run();
+
+    expect(github.states()).toStrictEqual(["DISMISSED", "CHANGES_REQUESTED"]);
+    expect(github.hidden).toStrictEqual([1]);
+  });
+
+  it("leaves the review dismissed when it cannot hide it", async () => {
+    const github = fakePullRequest();
+    await github.run();
+
+    github.pull.body = FIXED;
+    github.refuseMinimizing(403);
+
+    await expect(github.run()).resolves.toMatchObject({
+      resolvedReviews: { error: expect.any(String), status: 403 },
+      reviews: [1],
+      status: "dismissed",
+    });
+    expect(github.states()).toStrictEqual(["DISMISSED"]);
+    expect(github.hidden).toStrictEqual([]);
+  });
+
+  it("hides at a later evaluation, but not in a dry run, what it could not hide", async () => {
+    const github = fakePullRequest();
+    await github.run();
+    github.pull.body = FIXED;
+    github.refuseMinimizing(403);
+    await github.run();
+
+    github.refuseMinimizing(200);
+
+    await expect(github.run({ dryRun: true })).resolves.not.toHaveProperty(
+      "resolvedReviews"
+    );
+    expect(github.hidden).toStrictEqual([]);
+
+    await expect(github.run()).resolves.toMatchObject({
+      resolvedReviews: { minimized: 1 },
+      status: "left",
+    });
+    expect(github.hidden).toStrictEqual([1]);
+  });
+
+  it("hides the dismissed review when the body regresses right after the dismissal", async () => {
+    const github = fakePullRequest();
+    await github.run();
+
+    github.pull.body = FIXED;
+    github.after.set("PUT /reviews/1/dismissals", () => {
+      github.pull.body = "Text.";
+    });
+
+    await expect(github.run()).resolves.toMatchObject({
+      resolvedReviews: { minimized: 1 },
+      reviews: [2],
+      status: "requested",
+    });
+    expect(github.states()).toStrictEqual(["DISMISSED", "CHANGES_REQUESTED"]);
+    expect(github.hidden).toStrictEqual([1]);
+  });
+
+  it("hides the review a concurrent delivery dismissed first", async () => {
+    const github = fakePullRequest();
+    await github.run();
+    github.pull.body = FIXED;
+
+    await Promise.all([github.run(), github.run()]);
+
+    expect(github.states()).toStrictEqual(["DISMISSED"]);
+    expect(new Set(github.hidden)).toStrictEqual(new Set([1]));
+  });
+
   it("shows every disclosure once, in a block to copy", async () => {
     const github = fakePullRequest();
     github.pull.body = FIXED;
@@ -269,8 +415,10 @@ describe(reviewAgentDisclosures, () => {
 
     await expect(github.run()).resolves.toMatchObject({
       reason: "no commit discloses an agent",
+      resolvedReviews: { minimized: 1 },
       status: "dismissed",
     });
+    expect(github.hidden).toStrictEqual([1]);
   });
 
   it("changes nothing when GitHub does not list every commit", async () => {
@@ -299,6 +447,8 @@ describe(reviewAgentDisclosures, () => {
         login: "ykzts",
         state: "CHANGES_REQUESTED",
       },
+      { body: "Another check.", login: BOT, state: "DISMISSED" },
+      { body: AGENT_DISCLOSURES_MARKER, login: "ykzts", state: "DISMISSED" },
     ].map(({ body, login, state }, index) => ({
       body,
       state,
@@ -309,16 +459,17 @@ describe(reviewAgentDisclosures, () => {
 
     github.reviews.push(...structuredClone(others));
 
-    await expect(github.run()).resolves.toMatchObject({ reviews: [4] });
+    await expect(github.run()).resolves.toMatchObject({ reviews: [6] });
 
     github.pull.body = FIXED;
 
     await expect(github.run()).resolves.toMatchObject({
-      reviews: [4],
+      reviews: [6],
       status: "dismissed",
     });
 
-    expect(github.reviews.slice(0, 3)).toStrictEqual(others);
+    expect(github.reviews.slice(0, 5)).toStrictEqual(others);
+    expect(github.hidden).toStrictEqual([6]);
   });
 
   it("submits one request between concurrent deliveries", async () => {
@@ -395,6 +546,7 @@ describe(reviewAgentDisclosures, () => {
 
     await expect(github.run()).rejects.toMatchObject({ status: 403 });
     expect(github.states()).toStrictEqual(["CHANGES_REQUESTED"]);
+    expect(github.hidden).toStrictEqual([]);
   });
 });
 
@@ -411,10 +563,34 @@ describe(summarizeReviewAgentDisclosuresResult, () => {
     ).toStrictEqual({
       commits: 1,
       headSha: "head",
+      minimizeError: undefined,
+      minimizeErrorStatus: undefined,
+      minimizedReviews: undefined,
       modelInvoked: false,
       reason: "1 missing",
       reviews: ["1"],
       status: "requested",
     });
   });
+
+  it.each([
+    [{ minimized: 2 }, { minimizedReviews: 2 }],
+    [
+      { error: "Forbidden", status: 403 },
+      { minimizeError: "Forbidden", minimizeErrorStatus: 403 },
+    ],
+  ])(
+    "logs what became of the dismissed reviews: %o",
+    (resolvedReviews, fields) => {
+      expect(
+        summarizeReviewAgentDisclosuresResult({
+          commits: 1,
+          headSha: "head",
+          reason: "no commit discloses an agent",
+          status: "left",
+          resolvedReviews,
+        })
+      ).toMatchObject(fields);
+    }
+  );
 });

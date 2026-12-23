@@ -129,6 +129,9 @@ describe(createAgentAssistedPullRequestHandlers, () => {
           commits: 2,
           headSha: "head",
           job: "review-agent-disclosures",
+          minimizeError: undefined,
+          minimizeErrorStatus: undefined,
+          minimizedReviews: undefined,
           reason: "1 missing",
           reviews: ["5"],
           status: "requested",
@@ -179,6 +182,33 @@ describe(createAgentAssistedPullRequestHandlers, () => {
         job: "label-agent-assisted-pull-request",
         modelInvoked: false,
         status: 403,
+      })
+    );
+  });
+
+  it("warns when the dismissed change request could not be minimized", async () => {
+    const { context, handlers } = setup({
+      review: vi.fn<typeof reviewAgentDisclosures>(() =>
+        Promise.resolve({
+          commits: 2,
+          headSha: "head",
+          reason: "no commit discloses an agent",
+          resolvedReviews: { error: "Forbidden", status: 403 },
+          reviews: [5],
+          status: "dismissed",
+        })
+      ),
+    });
+
+    await handlers.pull_request(delivery("reopened"), context);
+
+    expect(context.log).toHaveBeenCalledExactlyOnceWith(
+      "warn",
+      "Agent disclosures evaluated",
+      expect.objectContaining({
+        minimizeError: "Forbidden",
+        minimizeErrorStatus: 403,
+        status: "dismissed",
       })
     );
   });

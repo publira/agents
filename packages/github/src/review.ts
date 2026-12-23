@@ -293,6 +293,7 @@ const reviewsResponse = z.object({
         nodes: z.array(
           z.object({
             author: graphqlActor.nullable(),
+            body: z.string(),
             fullDatabaseId: z.string().nullable(),
             id: z.string(),
             isMinimized: z.boolean(),
@@ -329,6 +330,7 @@ const listReviewNodes = async (
               fullDatabaseId
               state
               isMinimized
+              body
               author { __typename login }
             }
             pageInfo { hasNextPage endCursor }
@@ -348,6 +350,24 @@ const listReviewNodes = async (
         ...(await listReviewNodes(octokit, location, pageInfo.endCursor)),
       ]
     : nodes;
+};
+
+const minimizeReviews = async (
+  octokit: Octokit,
+  reviews: readonly ReviewNode[],
+  classifier: "OUTDATED" | "RESOLVED"
+): Promise<void> => {
+  for (const { id } of reviews) {
+    // oxlint-disable-next-line no-await-in-loop -- GitHub asks for writes one at a time
+    await octokit.graphql(
+      `mutation ($id: ID!) {
+        minimizeComment(input: { subjectId: $id, classifier: ${classifier} }) {
+          clientMutationId
+        }
+      }`,
+      { id }
+    );
+  }
 };
 
 /**
@@ -376,17 +396,34 @@ export const minimizeOutdatedReviews = async (
       !isMinimized
   );
 
-  for (const { id } of outdated) {
-    // oxlint-disable-next-line no-await-in-loop -- GitHub asks for writes one at a time
-    await octokit.graphql(
-      `mutation ($id: ID!) {
-        minimizeComment(input: { subjectId: $id, classifier: OUTDATED }) {
-          clientMutationId
-        }
-      }`,
-      { id }
-    );
-  }
+  await minimizeReviews(octokit, outdated, "OUTDATED");
 
   return outdated.length;
+};
+
+/**
+ * Minimizes, as resolved, the reviewer's dismissed reviews of a pull request
+ * that start with a marker. GitHub never makes a dismissed review stand again,
+ * so none of them blocks the pull request. Reviews already minimized, those
+ * without the marker, those of other users, and change requests that still
+ * stand are left as they are. Returns how many it minimized.
+ */
+export const minimizeDismissedReviews = async (
+  octokit: Octokit,
+  options: MarkedReviewsOptions
+): Promise<number> => {
+  const reviews = await listReviewNodes(octokit, options);
+
+  const dismissed = reviews.filter(
+    ({ author, body, isMinimized, state }) =>
+      author !== null &&
+      restLogin(author) === options.reviewer &&
+      state === "DISMISSED" &&
+      body.startsWith(options.marker) &&
+      !isMinimized
+  );
+
+  await minimizeReviews(octokit, dismissed, "RESOLVED");
+
+  return dismissed.length;
 };

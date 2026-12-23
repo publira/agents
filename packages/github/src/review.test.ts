@@ -7,6 +7,7 @@ import {
   dismissReview,
   ensureReview,
   listStandingChangeRequests,
+  minimizeDismissedReviews,
   minimizeOutdatedReviews,
 } from "./review.ts";
 
@@ -368,6 +369,7 @@ interface ReviewNode {
   fullDatabaseId: string | null;
   state: string;
   isMinimized: boolean;
+  body: string;
   author: { __typename: string; login: string } | null;
 }
 
@@ -384,6 +386,7 @@ const graphqlRequest = z.object({
 const reviewNodeStore = (initial: Partial<ReviewNode>[], perPage = 100) => {
   const store: ReviewNode[] = initial.map((review, index) => ({
     author: { __typename: "Bot", login: "chachamaru-bot" },
+    body: "",
     fullDatabaseId: String(index + 1),
     id: `PRR_${index + 1}`,
     isMinimized: false,
@@ -536,5 +539,59 @@ describe(minimizeOutdatedReviews, () => {
 
     await expect(minimizeOutdatedReviews(octokit, location)).resolves.toBe(0);
     expect(minimized(github.requests)).toStrictEqual(["PRR_1", "PRR_2"]);
+  });
+});
+
+describe(minimizeDismissedReviews, () => {
+  const marker = "<!-- chachamaru:check -->";
+  const dismissed = { body: `${marker}\n\nFix it.`, state: "DISMISSED" };
+
+  const location = {
+    marker,
+    owner: "publira",
+    pullNumber: 7,
+    repo: "agents",
+    reviewer: bot,
+  };
+
+  it("minimizes the reviewer's marked, dismissed reviews as resolved, once", async () => {
+    const { github, store } = reviewNodeStore(
+      [dismissed, { ...dismissed, state: "CHANGES_REQUESTED" }, dismissed],
+      2
+    );
+
+    const octokit = createGitHubClient({ fetch: github.fetch });
+
+    await expect(minimizeDismissedReviews(octokit, location)).resolves.toBe(2);
+    expect(store.map(({ isMinimized }) => isMinimized)).toStrictEqual([
+      true,
+      false,
+      true,
+    ]);
+    expect(github.requests.at(-1)?.body).toMatchObject({
+      query: expect.stringContaining("classifier: RESOLVED"),
+      variables: { id: "PRR_3" },
+    });
+
+    await expect(minimizeDismissedReviews(octokit, location)).resolves.toBe(0);
+    expect(minimized(github.requests)).toStrictEqual(["PRR_1", "PRR_3"]);
+  });
+
+  it.each([
+    ["another user", { author: { __typename: "User", login: "ykzts" } }],
+    ["a deleted account", { author: null }],
+    ["the reviewer, without the marker", { body: `Quoted: ${marker}` }],
+    ["the reviewer, already minimized", { isMinimized: true }],
+    ["the reviewer, still blocking", { state: "CHANGES_REQUESTED" }],
+  ])("leaves a review by %s", async (_label, overrides) => {
+    const { github } = reviewNodeStore([{ ...dismissed, ...overrides }]);
+
+    await expect(
+      minimizeDismissedReviews(
+        createGitHubClient({ fetch: github.fetch }),
+        location
+      )
+    ).resolves.toBe(0);
+    expect(minimized(github.requests)).toStrictEqual([]);
   });
 });
