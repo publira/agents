@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import { formatBotCommand, isBotCommand } from "./bot-command.ts";
-import type { BotCommand } from "./bot-command.ts";
 
 const BOT = "chachamaru-bot[bot]";
 
@@ -56,14 +55,14 @@ describe(isBotCommand, () => {
     "\n \n * * *\nSent from another tool.",
     "\n\n___\nSent from another tool.",
     "\n\n---",
-  ])("reads only trim-after-trailers with the footer %j", (footer) => {
-    const bodyOf = (command: BotCommand) =>
-      `${formatBotCommand(command, BOT)}${footer}`;
+  ])("reads a command with the footer %j", (footer) => {
+    const trim = `${formatBotCommand("trim-after-trailers", BOT)}${footer}`;
+    const approve = `${formatBotCommand("approve", BOT)}${footer}`;
 
-    expect(
-      isBotCommand(bodyOf("trim-after-trailers"), "trim-after-trailers", BOT)
-    ).toBeTruthy();
-    expect(isBotCommand(bodyOf("approve"), "approve", BOT)).toBeFalsy();
+    expect(isBotCommand(trim, "trim-after-trailers", BOT)).toBeTruthy();
+    expect(isBotCommand(trim, "approve", BOT)).toBeFalsy();
+    expect(isBotCommand(approve, "approve", BOT)).toBeTruthy();
+    expect(isBotCommand(approve, "trim-after-trailers", BOT)).toBeFalsy();
   });
 
   it.each([
@@ -82,7 +81,7 @@ describe(isBotCommand, () => {
     "```\n@chachamaru-bot trim-after-trailers\n\n---\n```",
     "    @chachamaru-bot trim-after-trailers\n\n---\nA footer.",
     "@chachamaru-bot approve\n\n---\n@chachamaru-bot trim-after-trailers",
-  ])("does not read %j as trim-after-trailers", (body) => {
+  ])("does not take what is around the command in %j for a footer", (body) => {
     expect(isBotCommand(body, "trim-after-trailers", BOT)).toBeFalsy();
   });
 });

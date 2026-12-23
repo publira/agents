@@ -8,12 +8,6 @@ const INDENTED_CODE = /^(?: {4}| {0,3}\t)/u;
 // A line of three or more `-`, `*`, or `_`, which Markdown shows as a rule.
 const THEMATIC_BREAK = /^ {0,3}(?<mark>[-*_])[ \t]*(?:\k<mark>[ \t]*){2,}$/u;
 
-// The commands that count with a footer below them. An approval is not one:
-// what follows the break may be a remark that takes it back.
-const COMMANDS_WITH_FOOTER: ReadonlySet<BotCommand> = new Set([
-  "trim-after-trailers",
-]);
-
 const isBlank = (line: string): boolean => line.trim() === "";
 
 /**
@@ -36,10 +30,9 @@ export const formatBotCommand = (
 
 /**
  * Whether a comment gives the bot a command: the command after a mention of
- * the bot, and nothing else in the whole comment. Tools append a footer to the
- * comments they post, so `trim-after-trailers` also counts with one below it.
- * A command that is quoted, shown as code, or part of a longer text is only
- * talked about, and does not count.
+ * the bot, and nothing else in the whole comment but a footer, which tools
+ * append to the comments they post. A command that is quoted, shown as code, or
+ * part of a longer text is only talked about, and does not count.
  */
 export const isBotCommand = (
   body: string,
@@ -51,9 +44,7 @@ export const isBotCommand = (
   const line = lines[start] ?? "";
   const rest = lines.slice(start + 1);
 
-  const isAlone =
-    rest.every(isBlank) ||
-    (COMMANDS_WITH_FOOTER.has(command) && isFooter(rest));
+  const isAlone = rest.every(isBlank) || isFooter(rest);
 
   if (!isAlone || INDENTED_CODE.test(line)) {
     return false;

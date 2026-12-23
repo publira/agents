@@ -297,9 +297,7 @@ Some tools append a footer of their own to a description, below its `Assisted-by
 
 **It deletes the whole rest of the description, whatever it is and whoever wrote it**, not only a footer: the bot does not look for a certain tool's text. It keeps the block of trailers, with its other trailers, and everything above it as they are, and never adds or changes a trailer. GitHub keeps the earlier text in the description's edit history.
 
-What counts as the command, and who can give it, is the same as for an [approval](#approving-on-a-maintainers-command), except that a footer below the command does not matter, since the tools that append one to a description append one to their comments too. A footer is everything from a blank line followed by a thematic break, such as `---`, whatever it says. Any other text after the command still makes the comment do nothing.
-
-The bot trims the description of an open pull request that is not a draft, by the rules of the [review](#reviewing-agent-disclosures), and only when the result passes that check. It changes nothing, and logs why, when:
+What counts as the command, and who can give it, is the same as for an [approval](#approving-on-a-maintainers-command). The bot trims the description of an open pull request that is not a draft, by the rules of the [review](#reviewing-agent-disclosures), and only when the result passes that check. It changes nothing, and logs why, when:
 
 - the description passes the check already, no commit discloses an agent, or GitHub does not list every commit, as with more than 250;
 - no paragraph of the description consists of trailers with exactly the disclosures of the commits, or several do. One in a code block, or inside an HTML comment or an element that is not closed above it, such as `<details>`, does not count;
@@ -318,7 +316,7 @@ The bot approves an open pull request that is not a draft, whoever opened it, wh
 @chachamaru-bot approve
 ```
 
-The command has to be the whole comment, without a footer that a tool appends, since what follows an approval may take it back. It has to be written on the pull request's conversation: one that is quoted, shown as code, part of a longer text, or left in a review or by a bot account does nothing, and so does an edit that turns a comment into one. The commenter has to be able to write to the repository, and may be the pull request's author, whose own approval GitHub refuses. The bot cannot approve a pull request it opened itself; leave that to another reviewer.
+The command has to be the whole comment, written on the pull request's conversation, except for a footer below it, which some tools append to the comments they post: the bot ignores everything from a blank line followed by a thematic break, such as `---`, whatever it says, so do not put a remark there that takes the command back. A command that is quoted, shown as code, part of a longer text, or left in a review or by a bot account does nothing, and so does an edit that turns a comment into one. The commenter has to be able to write to the repository, and may be the pull request's author, whose own approval GitHub refuses. The bot cannot approve a pull request it opened itself; leave that to another reviewer.
 
 The approval is a review by the App of the head the command was given for, and names the maintainer and links the comment. It does not mean that anyone reviewed the changes: the bot checks nothing about them, and the required checks, the other reviews, and the merge stay GitHub's to decide. It dismisses no other reviewer's review and resolves no thread. The bot refuses, and logs why, when:
 
