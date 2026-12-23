@@ -300,7 +300,7 @@ Some tools append a footer of their own to a description, below its `Assisted-by
 What counts as the command, and who can give it, is the same as for an [approval](#approving-on-a-maintainers-command). The bot trims the description of an open pull request that is not a draft, by the rules of the [review](#reviewing-agent-disclosures), and only when the result passes that check. It changes nothing, and logs why, when:
 
 - the description passes the check already, no commit discloses an agent, or GitHub does not list every commit, as with more than 250;
-- no paragraph of the description consists of trailers with exactly the disclosures of the commits, or several do. One in a code block, or inside an HTML comment or an element such as `<details>`, does not count;
+- no paragraph of the description consists of trailers with exactly the disclosures of the commits, or several do. One in a code block, or inside an HTML comment or an element that is not closed above it, such as `<details>`, does not count;
 - another `Assisted-by` trailer, or nothing but other trailers, such as a `Signed-off-by` in a paragraph of its own, follows the block; or
 - the description was edited after the comment, or in the same second, or the head moved while the bot read the pull request.
 

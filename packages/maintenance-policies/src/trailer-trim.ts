@@ -13,9 +13,24 @@ const INLINE_CODE = /`[^`\n]*`/gu;
 // A line that is a bare URL reads as a trailer with its scheme as the key.
 const BARE_URL = /^[a-z][a-z0-9+.-]*:\/\//iu;
 
-// The HTML elements that hold whole paragraphs, such as an example.
-const HTML_CONTAINER =
-  /<(?<close>\/?)(?:blockquote|details|div|pre|table)(?=[\s>])/giu;
+const HTML_TAG = /<(?<close>\/?)(?<name>[a-z][a-z0-9-]*)(?=[\s/>])/giu;
+
+// The HTML elements that have no end tag.
+const VOID_ELEMENTS = new Set([
+  "area",
+  "base",
+  "br",
+  "col",
+  "embed",
+  "hr",
+  "img",
+  "input",
+  "link",
+  "meta",
+  "source",
+  "track",
+  "wbr",
+]);
 
 export type TrailerTrimVerdict =
   | { action: "leave"; reason: string }
@@ -45,7 +60,11 @@ const paragraphsOf = (lines: readonly string[]): Paragraph[] => {
   });
 };
 
-/** Whether a Markdown text ends inside an HTML comment or element. */
+/**
+ * Whether a Markdown text ends inside an HTML comment or element, of any name.
+ * An element that needs no end tag, or a tag that is only text, counts as open
+ * too when nothing closes it.
+ */
 const endsInHtml = (lines: readonly string[]): boolean => {
   const parts = lines.join("\n").replaceAll(INLINE_CODE, "").split("-->");
 
@@ -54,13 +73,18 @@ const endsInHtml = (lines: readonly string[]): boolean => {
   }
 
   const visible = parts.map((part) => part.split("<!--", 1)[0]).join("");
-  let depth = 0;
+  const open = new Map<string, number>();
 
-  for (const { groups } of visible.matchAll(HTML_CONTAINER)) {
-    depth += groups?.close === "/" ? -1 : 1;
+  for (const { groups } of visible.matchAll(HTML_TAG)) {
+    const name = groups?.name?.toLowerCase() ?? "";
+
+    if (!VOID_ELEMENTS.has(name)) {
+      const change = groups?.close === "/" ? -1 : 1;
+      open.set(name, Math.max(0, (open.get(name) ?? 0) + change));
+    }
   }
 
-  return depth > 0;
+  return [...open.values()].some((count) => count > 0);
 };
 
 /**

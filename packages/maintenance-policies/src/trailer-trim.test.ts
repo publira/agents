@@ -74,7 +74,7 @@ describe(evaluateTrailerTrim, () => {
     ],
     [
       "closed HTML above the block",
-      `<!-- a -->\n<details>\n\nMore.\n\n</details>\n\nUse \`<details>\`.\n\n${CLAUDE}\n${CODEX}\n${FABLE}`,
+      `<!-- a -->\n<details>\n\nMore.\n\n</details>\n\nUse \`<details>\`.<br>\n<img src="a.png" />\n<https://example.com>\n\n${CLAUDE}\n${CODEX}\n${FABLE}`,
     ],
   ])("keeps %s", (_, kept) => {
     expect(
@@ -170,6 +170,18 @@ describe(evaluateTrailerTrim, () => {
     [
       "a block in an HTML element",
       { body: `<details>\n\n${CLAUDE}\n\n</details>\n\nText.` },
+      IN_HTML,
+    ],
+    [
+      "a block in an HTML element of another name",
+      { body: `<section>\n\n${CLAUDE}\n\n</section>\n\nText.` },
+      IN_HTML,
+    ],
+    [
+      "a block in an HTML element below one closed twice",
+      {
+        body: `<p>a</p></p>\n<ul class="a">\n\n${CLAUDE}\n\n</ul>\n\nText.`,
+      },
       IN_HTML,
     ],
     [
