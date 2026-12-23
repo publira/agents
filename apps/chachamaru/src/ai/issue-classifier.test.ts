@@ -5,6 +5,10 @@ import { describe, expect, it } from "vitest";
 import type { IssueClassificationRequest } from "#jobs/complete-issue-metadata.ts";
 
 import { createModelIssueClassifier } from "./issue-classifier.ts";
+import { ISSUE_METADATA_REASONING } from "./models.ts";
+
+// A made-up model ID: the calls go to a stand-in.
+const MODEL = "provider/model";
 
 const usage = {
   inputTokens: {
@@ -23,7 +27,7 @@ const answering = (
     doGenerate: {
       content: [{ text: JSON.stringify(answer), type: "text" }],
       finishReason: { raw: "stop", unified: "stop" },
-      response: { modelId: "anthropic/claude-sonnet-5.5" },
+      response: { modelId: MODEL },
       warnings: [],
       usage,
     },
@@ -125,7 +129,7 @@ describe(createModelIssueClassifier, () => {
     await expect(
       createModelIssueClassifier(answering(answer))(request)
     ).resolves.toStrictEqual({
-      model: "anthropic/claude-sonnet-5.5",
+      model: MODEL,
       proposal: {
         fields: [
           { fieldId: 1, value: "High" },
@@ -148,6 +152,7 @@ describe(createModelIssueClassifier, () => {
     const sent = JSON.stringify(call?.prompt);
 
     expect(call?.tools ?? []).toStrictEqual([]);
+    expect(call?.reasoning).toBe(ISSUE_METADATA_REASONING);
     expect(sent.length).toBeLessThan(25_000);
     expect(sent).not.toContain("the end");
   });
@@ -215,5 +220,20 @@ describe(createModelIssueClassifier, () => {
     await expect(
       createModelIssueClassifier(answering(invalid))(request)
     ).rejects.toThrow("No object generated");
+  });
+
+  it("rejects a response whose schema was not enforced, even one that fits it", async () => {
+    const model = new MockLanguageModelV4({
+      doGenerate: {
+        content: [{ text: JSON.stringify(answer), type: "text" }],
+        finishReason: { raw: "schema_enforcement_failed", unified: "error" },
+        warnings: [],
+        usage,
+      },
+    });
+
+    await expect(createModelIssueClassifier(model)(request)).rejects.toThrow(
+      "The model did not finish its answer: schema_enforcement_failed"
+    );
   });
 });

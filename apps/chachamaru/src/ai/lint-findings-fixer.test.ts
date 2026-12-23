@@ -10,6 +10,10 @@ import {
   createModelLintFindingsFixer,
   LintFindingsRunError,
 } from "./lint-findings-fixer.ts";
+import { LINT_FINDINGS_REASONING } from "./models.ts";
+
+// A made-up model ID: the calls go to a stand-in.
+const MODEL = "provider/model";
 
 const usage = {
   inputTokens: {
@@ -121,7 +125,7 @@ describe(createModelLintFindingsFixer, () => {
 
         return Promise.resolve(step ?? reply);
       },
-      modelId: "anthropic/claude-sonnet-5.5",
+      modelId: MODEL,
     });
 
     const sandbox = fakeSandbox();
@@ -129,7 +133,7 @@ describe(createModelLintFindingsFixer, () => {
     await expect(
       createModelLintFindingsFixer(model)(request(sandbox))
     ).resolves.toStrictEqual({
-      model: "anthropic/claude-sonnet-5.5",
+      model: MODEL,
       run: {
         failedCalls: [],
         reply: "Removed the debugger statement.",
@@ -156,6 +160,14 @@ describe(createModelLintFindingsFixer, () => {
       "/tmp/repository/src/index.ts",
       ""
     );
+  });
+
+  it("runs the model with the effort set for the fixes", async () => {
+    const model = new MockLanguageModelV4({ doGenerate: reply });
+
+    await createModelLintFindingsFixer(model)(request(fakeSandbox()));
+
+    expect(model.doGenerateCalls[0]?.reasoning).toBe(LINT_FINDINGS_REASONING);
   });
 
   it("tells the model the check, its output, and the rules", async () => {
@@ -375,7 +387,7 @@ describe(createModelLintFindingsFixer, () => {
           ? untilAborted(abortSignal)
           : Promise.resolve(step);
       },
-      modelId: "anthropic/claude-sonnet-5.5",
+      modelId: MODEL,
     });
 
     const sandbox = fakeSandbox();
@@ -383,7 +395,7 @@ describe(createModelLintFindingsFixer, () => {
     await expect(
       createModelLintFindingsFixer(model)(request(sandbox, Date.now() + 100))
     ).resolves.toStrictEqual({
-      model: "anthropic/claude-sonnet-5.5",
+      model: MODEL,
       run: {
         failedCalls: ["no status: The operation was aborted due to timeout"],
         steps: 1,
@@ -442,13 +454,13 @@ describe(createModelLintFindingsFixer, () => {
           ? Promise.resolve(reply)
           : Promise.reject(error);
       },
-      modelId: "anthropic/claude-sonnet-5.5",
+      modelId: MODEL,
     });
 
     await expect(
       createModelLintFindingsFixer(model)(request(fakeSandbox()))
     ).resolves.toStrictEqual({
-      model: "anthropic/claude-sonnet-5.5",
+      model: MODEL,
       run: {
         failedCalls: Array.from(
           { length: 3 },
@@ -474,7 +486,7 @@ describe(createModelLintFindingsFixer, () => {
           ? Promise.reject(rateLimited("60"))
           : Promise.resolve(step);
       },
-      modelId: "anthropic/claude-sonnet-5.5",
+      modelId: MODEL,
     });
 
     await expect(
@@ -482,7 +494,7 @@ describe(createModelLintFindingsFixer, () => {
         request(fakeSandbox(), Date.now() + 100)
       )
     ).resolves.toStrictEqual({
-      model: "anthropic/claude-sonnet-5.5",
+      model: MODEL,
       run: {
         failedCalls: ["429: Rate limit exceeded"],
         steps: 1,

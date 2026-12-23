@@ -51,7 +51,7 @@ export interface IssueClassificationRequest {
 
 export interface IssueClassification {
   proposal: IssueMetadataProposal;
-  /** The model that answered, such as `anthropic/claude-sonnet-5.5`. */
+  /** The model that answered, as its AI Gateway model ID. */
   model: string;
 }
 

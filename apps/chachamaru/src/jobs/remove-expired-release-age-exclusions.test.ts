@@ -277,7 +277,7 @@ const pullRequestSchema = z.looseObject({ body: z.string() });
 const commitSchema = z.looseObject({ message: z.string() });
 const pullRequestTextSchema = z.object({ body: z.string(), title: z.string() });
 
-const MODEL = "anthropic/claude-sonnet-5.5";
+const MODEL = "provider/model";
 
 const neverCalled: ExclusionEditor = () =>
   Promise.reject(new Error("The editor must not be called"));
@@ -1062,7 +1062,7 @@ describe(removeExpiredReleaseAgeExclusionsEverywhere, () => {
     const editor = vi.fn<ExclusionEditor>(() =>
       Promise.resolve({
         lineNumbers: [2],
-        model: "anthropic/claude-sonnet-5.5",
+        model: MODEL,
       })
     );
 
@@ -1087,7 +1087,7 @@ describe(removeExpiredReleaseAgeExclusionsEverywhere, () => {
                   selector: "react@19.3.0",
                 },
               ],
-              model: "anthropic/claude-sonnet-5.5",
+              model: MODEL,
               pullRequest: {
                 created: true,
                 number: 120,
@@ -1104,7 +1104,7 @@ describe(removeExpiredReleaseAgeExclusionsEverywhere, () => {
                   selector: "next@16.3.8",
                 },
               ],
-              model: "anthropic/claude-sonnet-5.5",
+              model: MODEL,
               pullRequest: {
                 created: false,
                 number: 8,
@@ -1129,7 +1129,7 @@ describe(removeExpiredReleaseAgeExclusionsEverywhere, () => {
       expect.objectContaining({
         committed: true,
         expired: ["next@16.3.8", "react@19.3.0"],
-        model: "anthropic/claude-sonnet-5.5",
+        model: MODEL,
         modelInvoked: true,
         pullRequest: 120,
         pullRequestCreated: true,

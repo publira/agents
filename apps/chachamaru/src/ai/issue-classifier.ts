@@ -14,7 +14,12 @@ import type {
   IssueClassifier,
 } from "#jobs/complete-issue-metadata.ts";
 
-import { ISSUE_METADATA_MODEL, MODEL_PROVIDER_OPTIONS } from "./models.ts";
+import { finishedOutput } from "./finished-output.ts";
+import {
+  ISSUE_METADATA_MODEL,
+  ISSUE_METADATA_REASONING,
+  MODEL_PROVIDER_OPTIONS,
+} from "./models.ts";
 
 // How long the call may take, its retries included. A classification that
 // runs out of time fails, and the reconciliation tries it again.
@@ -240,7 +245,7 @@ const proposalOf = (
 export const createModelIssueClassifier =
   (model: LanguageModel = ISSUE_METADATA_MODEL): IssueClassifier =>
   async (request) => {
-    const { output, response } = await generateText({
+    const result = await generateText({
       instructions,
       model,
       abortSignal: AbortSignal.timeout(TIMEOUT_MS),
@@ -250,10 +255,14 @@ export const createModelIssueClassifier =
       }),
       prompt: prompt(request),
       providerOptions: MODEL_PROVIDER_OPTIONS,
+      reasoning: ISSUE_METADATA_REASONING,
     });
 
     return {
-      model: response.modelId,
-      proposal: proposalOf(answersSchema.parse(output), request.questions),
+      model: result.response.modelId,
+      proposal: proposalOf(
+        answersSchema.parse(finishedOutput(result)),
+        request.questions
+      ),
     };
   };

@@ -1091,7 +1091,7 @@ describe(applyLintFixes, () => {
   });
 });
 
-const MODEL = "anthropic/claude-sonnet-5.5";
+const MODEL = "provider/model";
 
 // What the stand-in model did, as the fixer reports it.
 const MODEL_RUN = {
@@ -1791,7 +1791,7 @@ describe(summarizeLintFixResult, () => {
           checkPassed: true,
           comment: { created: true, id: 7 },
           invoked: true,
-          model: "anthropic/claude-sonnet-5.5",
+          model: MODEL,
           paths: ["README.md", "src/index.ts"],
           reason: "the model added comments that turn findings off",
           refusedPaths: [],
@@ -1814,7 +1814,7 @@ describe(summarizeLintFixResult, () => {
       comment: 7,
       commentCreated: true,
       commit: "fixed",
-      model: "anthropic/claude-sonnet-5.5",
+      model: MODEL,
       modelCheckPassed: true,
       modelFailedCalls: ["429: Rate limit exceeded"],
       modelInvoked: true,
