@@ -1,11 +1,12 @@
 {
-  "version": 1,
   "skills": {
     "create-pr": {
-      "source": "publira/.github",
-      "sourceType": "github",
+      "commit": "985f2c5552974b6fe22c766ab854148db25149b3",
+      "computedHash": "5bc17f0f0232e554842118c47e8edb5eb210665737b4da0c14c8de2d026b4fdd",
       "skillPath": "skills/create-pr/SKILL.md",
-      "computedHash": "a4a30dec269a18b8110d6614c6d60ab23611e3e915ddb017adb13dec1499a0f1"
+      "source": "publira/.github",
+      "sourceType": "github"
     }
-  }
+  },
+  "version": 2
 }
