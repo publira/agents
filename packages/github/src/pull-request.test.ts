@@ -36,7 +36,9 @@ describe(ensurePullRequest, () => {
       number: 7,
       url: "https://github.com/publira/agents/pull/7",
     });
+
     const list = github.requests[0]?.url.searchParams;
+
     expect(list?.get("head")).toBe("publira:chachamaru/cleanup");
     expect(list?.get("base")).toBe("main");
     expect(list?.get("state")).toBe("open");

@@ -1028,8 +1028,10 @@ describe(evaluateRenovateUpdatesEverywhere, () => {
     });
 
     expect(evaluate).toHaveBeenCalledOnce();
+
     const [options] = evaluate.mock.calls[0] ?? [];
     options?.log("info", "line");
+
     expect(log).toHaveBeenCalledWith("info", "line", { installation: 1 });
     expect(options).toMatchObject({
       owner: "publira",

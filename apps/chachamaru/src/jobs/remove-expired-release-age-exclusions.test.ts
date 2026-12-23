@@ -408,6 +408,7 @@ describe(removeExpiredReleaseAgeExclusions, () => {
     });
 
     const pullRequest = pullRequestSchema.parse(github.writes[3]?.body);
+
     expect(pullRequest).toMatchObject({
       base: "main",
       head: CLEANUP_BRANCH,
@@ -496,6 +497,7 @@ packages:
       );
 
       const pullRequest = pullRequestSchema.parse(github.writes[3]?.body);
+
       expect(pullRequest.body).toContain(
         "| `@oxlint/binding-*@1.98.0` | 2026-12-15T12:30:00.000Z |"
       );
@@ -858,6 +860,7 @@ packages:
       const trailer = ["", `Assisted-by: Chachamaru:${MODEL}`];
       const commit = commitSchema.parse(github.writes[1]?.body);
       const pullRequest = pullRequestSchema.parse(github.writes[3]?.body);
+
       expect(commit.message.split("\n").slice(-2)).toStrictEqual(trailer);
       expect(pullRequest.body.split("\n").slice(-2)).toStrictEqual(trailer);
       expect(pullRequest.body).toContain("a model chose the lines to delete");
@@ -885,6 +888,7 @@ packages:
 
       // The description it gets back names the model too.
       const [update] = github.writes;
+
       expect(update?.route).toBe(`PATCH ${repository}/pulls/120`);
       expect(
         pullRequestSchema.parse(update?.body).body.split("\n").at(-1)

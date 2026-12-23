@@ -44,6 +44,7 @@ describe(createModelExclusionEditor, () => {
     });
 
     const sent = JSON.stringify(model.doGenerateCalls[0]?.prompt);
+
     expect(sent).toContain("- next@16.3.8");
     expect(sent).toContain("3:   - next@16.3.8");
     expect(sent).toContain("do not judge it");

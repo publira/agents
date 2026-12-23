@@ -314,6 +314,7 @@ describe(askReleaseAgeExemption, () => {
     });
 
     const posted = github.comments.at(-1)?.body ?? "";
+
     expect(posted).toContain(formatReleaseAgeExemptionMarker(HEAD, entries));
     expect(posted).toContain(
       "| `@playwright/test@1.64.0` | 2026-10-08T18:02:39.953Z |"
