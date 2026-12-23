@@ -108,7 +108,13 @@ export const createAgentAssistedPullRequestHandlers = ({
 
       try {
         shared ??= readShared();
-        jobLog("info", `${subject} evaluated`, await evaluate(await shared));
+        const summary = await evaluate(await shared);
+        // A failure to minimize the dismissed reviews leaves them dismissed.
+        jobLog(
+          summary.minimizeError === undefined ? "info" : "warn",
+          `${subject} evaluated`,
+          summary
+        );
       } catch (error) {
         jobLog("error", `${subject} evaluation failed`, {
           ...loggableFailure.safeParse(error).data,

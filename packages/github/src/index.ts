@@ -162,6 +162,7 @@ export {
   dismissReview,
   ensureReview,
   listStandingChangeRequests,
+  minimizeDismissedReviews,
   minimizeOutdatedReviews,
 } from "./review.ts";
 
