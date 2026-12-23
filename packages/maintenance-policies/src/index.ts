@@ -29,6 +29,8 @@ export {
   readAgentDisclosures,
 } from "./agent-disclosure.ts";
 
+export { isApprovalCommand } from "./approval-command.ts";
+
 export type {
   ApprovalPolicyVerdict,
   AutoMergeInput,

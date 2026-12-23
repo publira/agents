@@ -1,4 +1,8 @@
-import type { Octokit, PullRequestLocation } from "@publira/github";
+import type {
+  BranchLocation,
+  Octokit,
+  PullRequestLocation,
+} from "@publira/github";
 
 /** What the jobs on agent-assisted pull requests read of one. */
 export interface AgentAssistedPullRequest {
@@ -8,6 +12,8 @@ export interface AgentAssistedPullRequest {
   author: string | undefined;
   body: string;
   headSha: string;
+  /** Its branch, unset once the repository that held it is deleted. */
+  headBranch?: BranchLocation;
   /** The names of its labels. */
   labels: string[];
   /** How many commits it has; GitHub lists at most 250 of them. */
@@ -34,6 +40,8 @@ export const readAgentAssistedPullRequest = async (
     }),
   ]);
 
+  const headRepository = data.head.repo;
+
   return {
     author: data.user?.login,
     body: data.body ?? "",
@@ -43,6 +51,13 @@ export const readAgentAssistedPullRequest = async (
       sha,
     })),
     draft: data.draft === true,
+    ...(headRepository && {
+      headBranch: {
+        branch: data.head.ref,
+        owner: headRepository.owner.login,
+        repo: headRepository.name,
+      },
+    }),
     headSha: data.head.sha,
     labels: data.labels.map(({ name }) => name),
     open: data.state === "open",

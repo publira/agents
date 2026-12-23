@@ -2,6 +2,7 @@ import { createGitHubClient } from "@publira/github";
 import { describe, expect, it, vi } from "vitest";
 
 import type { approveEquivalentRenovateUpdate } from "./approve-equivalent-renovate-update.ts";
+import { approvalCommandMarker } from "./approve-on-command.ts";
 import { autoMergeRenovateUpdate } from "./auto-merge-renovate-update.ts";
 
 const BOT = "chachamaru-bot[bot]";
@@ -19,6 +20,7 @@ interface JsonObject {
 const botActor = { __typename: "Bot", login: "chachamaru-bot" };
 
 const ownApproval = (fields: JsonObject = {}) => ({
+  body: "Approved as the same update.",
   commit_id: HEAD,
   id: 7,
   state: "APPROVED",
@@ -337,6 +339,19 @@ describe(autoMergeRenovateUpdate, () => {
     expect(github.mutations.map(({ name }) => name)).toStrictEqual([
       "disablePullRequestAutoMerge",
     ]);
+  });
+
+  it("does not merge on an approval a maintainer asked for with a command", async () => {
+    const github = fakeGitHub({
+      reviews: [ownApproval({ body: approvalCommandMarker(50) })],
+    });
+
+    await expect(run(github)).resolves.toMatchObject({
+      reason: "the bot's approval of 4658aaa does not stand",
+      status: "declined",
+    });
+    expect(github.mutations).toStrictEqual([]);
+    expect(github.writes).toStrictEqual([]);
   });
 
   it("decides again when its auto-merge predates the approval of the head", async () => {

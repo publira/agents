@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { getBranchHeadSha } from "./branch.ts";
+import { getBranchHeadSha, getLatestBranchUpdate } from "./branch.ts";
 import { createGitHubClient } from "./client.ts";
 
 const location = {
@@ -44,5 +44,45 @@ describe(getBranchHeadSha, () => {
     await expect(
       getBranchHeadSha(createGitHubClient({ fetch: fetchImpl }), location)
     ).rejects.toMatchObject({ status: 403 });
+  });
+});
+
+describe(getLatestBranchUpdate, () => {
+  it("returns when the branch last moved, and where to", async () => {
+    const fetchImpl = respondWith(
+      Response.json([
+        {
+          activity_type: "force_push",
+          after: "head",
+          before: "old-head",
+          timestamp: "2026-12-23T06:12:02Z",
+        },
+      ])
+    );
+
+    await expect(
+      getLatestBranchUpdate(createGitHubClient({ fetch: fetchImpl }), location)
+    ).resolves.toStrictEqual({
+      at: new Date("2026-12-23T06:12:02Z"),
+      headSha: "head",
+    });
+
+    const url = new URL(String(fetchImpl.mock.calls[0]?.[0]));
+
+    expect(url.pathname).toBe("/repos/publira/agents/activity");
+    expect(Object.fromEntries(url.searchParams)).toStrictEqual({
+      direction: "desc",
+      per_page: "1",
+      ref: "refs/heads/chachamaru/cleanup",
+    });
+  });
+
+  it("returns undefined for a branch without activity", async () => {
+    await expect(
+      getLatestBranchUpdate(
+        createGitHubClient({ fetch: respondWith(Response.json([])) }),
+        location
+      )
+    ).resolves.toBeUndefined();
   });
 });
