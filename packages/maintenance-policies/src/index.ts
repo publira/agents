@@ -79,6 +79,32 @@ export {
 } from "./equivalent-update-approval.ts";
 
 export type {
+  IssueFieldAnswer,
+  IssueFieldQuestion,
+  IssueMetadata,
+  IssueMetadataChanges,
+  IssueMetadataField,
+  IssueMetadataMilestone,
+  IssueMetadataOption,
+  IssueMetadataProposal,
+  IssueMetadataQuestions,
+  IssueMetadataResolution,
+  IssueMetadataVocabulary,
+} from "./issue-metadata.ts";
+
+export {
+  applyIssueMetadataChanges,
+  findIssueMetadataQuestions,
+  findIssueReferences,
+  hasOptionalQuestions,
+  hasRequiredQuestions,
+  isDescriptiveLabel,
+  listRequiredIssueMetadataGaps,
+  MAX_TEXT_FIELD_LENGTH,
+  resolveIssueMetadata,
+} from "./issue-metadata.ts";
+
+export type {
   AddedLine,
   KilledLintTool,
   LintFindingsFixInput,

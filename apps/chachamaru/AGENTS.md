@@ -80,6 +80,16 @@ An approval is bound to its commit, and the API changes neither a review's commi
 
 The auto-merge job (`src/jobs/auto-merge-renovate-update.ts`) runs after the approval job on every evaluated Renovate pull request, but it is a separate decision: `canAutoMerge` in `@publira/maintenance-policies`. `RENOVATE_AUTO_MERGE` turns it on and off without affecting approval. A decision applies to one head only. It requires the bot's own approval of the head and evaluates the approval policy again on that head. It passes the head to GitHub (`expectedHeadOid`, or `sha` for a direct merge), so GitHub refuses the merge for any other head. Every evaluation makes the decision again, because GitHub does not enforce the approval policy. When the head moves, the approval is dismissed, or the decision no longer holds, the bot takes back its auto-merge or queue entry; it detects this by comparing when auto-merge was enabled with when the head was approved. The required checks and rulesets stay GitHub's to enforce. Keep the decision deterministic: no model takes part in it.
 
+### Issue metadata
+
+The job that completes issue metadata (`src/jobs/complete-issue-metadata.ts`) decides with `@publira/maintenance-policies` (`issue-metadata.ts`) what is missing, what the model is asked, and which of its answers are written. The model only proposes. Keep the names of types, fields, options, and milestones out of the code: they come from GitHub.
+
+A job that adds, removes, or acts on a label adds its name to `JOB_LABELS` there, so that the model is never offered it.
+
+Nothing records that metadata was left empty on purpose. Metadata that may stay empty must therefore never be what makes the reconciliation evaluate an issue in every run; `listRequiredIssueMetadataGaps` names only what an evaluation fills in. `RECONCILIATION_INTERVAL_MS` has to match the cron of `agent/schedules/complete-issue-metadata.ts`.
+
+GitHub clears an issue's field values when it is sent an empty list of them, even by the request that adds values, and the `PUT` request replaces all of them. Write them only through `addIssueFieldValues`.
+
 ### Webhooks
 
 GitHub delivers the App's events to `POST /github/webhooks` (`agent/channels/github-webhooks.ts`). The route verifies the signature, answers at once, and runs the handler for the event, from `src/webhooks/handlers.ts`, in the background. Subscribe the App to an event only once it has a handler.

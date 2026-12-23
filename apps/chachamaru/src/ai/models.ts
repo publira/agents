@@ -21,6 +21,13 @@ export const AGENT_MODEL = "anthropic/claude-sonnet-5.5";
 export const LINT_FINDINGS_MODEL = "anthropic/claude-sonnet-5.5";
 
 /**
+ * The model that proposes an issue's missing metadata: one call for each
+ * issue, choosing from the options GitHub defines, which the job checks
+ * afterwards.
+ */
+export const ISSUE_METADATA_MODEL = "anthropic/claude-sonnet-5.5";
+
+/**
  * The provider options of every call to these models. AI Gateway serves
  * Anthropic's models through other providers too, such as Amazon Bedrock and
  * Google Vertex AI, on Vercel's credentials; only a request Anthropic itself

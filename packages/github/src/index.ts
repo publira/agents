@@ -77,6 +77,32 @@ export {
   minimizeOutdatedIssueComments,
 } from "./issue.ts";
 
+export type {
+  IssueFieldDataType,
+  IssueFieldDefinition,
+  IssueFieldValue,
+  IssueFieldValueInput,
+  IssueMetadataDefinitions,
+  IssueRelation,
+  IssueTypeDefinition,
+  IssueWithMetadata,
+  LabelDefinition,
+  ListRelatedIssuesOptions,
+  MilestoneDefinition,
+  RelatedIssue,
+} from "./issue-metadata.ts";
+
+export {
+  addIssueFieldValues,
+  addIssueLabels,
+  getIssueMetadataDefinitions,
+  getIssueWithMetadata,
+  listOpenIssuesWithMetadata,
+  listRelatedIssues,
+  setIssueMilestone,
+  setIssueType,
+} from "./issue-metadata.ts";
+
 export type { RepositoryLabelState } from "./label.ts";
 
 export {
