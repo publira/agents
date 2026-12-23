@@ -82,7 +82,7 @@ The auto-merge job (`src/jobs/auto-merge-renovate-update.ts`) runs after the app
 
 ### Commands in comments
 
-A command is a comment that is nothing but a mention of the bot and the command (`isBotCommand` in `@publira/maintenance-policies`), by a person who can write to the repository (`src/jobs/command-refusal.ts`). Give a new command a name in `BotCommand`, a job that starts with `findCommandRefusal`, and a handler through `createPullRequestCommandHandler`. A redelivered comment must not act on what came after it.
+A command is a comment that is nothing but a mention of the bot and the command (`isBotCommand` in `@publira/maintenance-policies`), by a person who can write to the repository (`src/jobs/command-refusal.ts`). `trim-after-trailers` also counts with a footer below it, which starts with a blank line and a thematic break and is not recognized by its text. `approve` does not, because what follows may take the approval back; let a new command take a footer (`COMMANDS_WITH_FOOTER`) only when such a remark could do no harm. Give a new command a name in `BotCommand`, a job that starts with `findCommandRefusal`, and a handler through `createPullRequestCommandHandler`. A redelivered comment must not act on what came after it.
 
 `evaluateTrailerTrim` decides both whether the disclosure review names the command `trim-after-trailers` and what the command (`src/jobs/trim-after-trailers.ts`) cuts off. Keep every condition on the description and the commits there, so that the review offers the command only when it works. Never recognize a tool's footer by its text. The job tells that a comment was handled from the time of the description's last edit, and leaves the reviews to the event of its own edit.
 

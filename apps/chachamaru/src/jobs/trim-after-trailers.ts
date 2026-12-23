@@ -33,9 +33,9 @@ export interface TrimAfterTrailersOptions {
 
 /**
  * Cuts a pull request's description after its block of trailers because a
- * maintainer said so in a new comment that is nothing but the command. What is
- * cut, and whether anything is, is for `evaluateTrailerTrim` to decide, from
- * the description and the commits as they are now. No model is asked, and no
+ * maintainer said so in a new comment that gives the command. What is cut, and
+ * whether anything is, is for `evaluateTrailerTrim` to decide, from the
+ * description and the commits as they are now. No model is asked, and no
  * review is changed: the edit leads to a `pull_request` event, on which
  * `reviewAgentDisclosures` runs as after anyone's edit.
  *

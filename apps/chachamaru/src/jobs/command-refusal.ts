@@ -26,8 +26,8 @@ export interface CommandRefusalOptions {
 
 /**
  * Why a comment does not count as a maintainer's command, or `undefined` when
- * it does: a person who can write to the repository commented nothing but the
- * command. The maintainer may be the pull request's author.
+ * it does: a person who can write to the repository gave the command, as
+ * `isBotCommand` reads it. The maintainer may be the pull request's author.
  */
 export const findCommandRefusal = async (
   command: BotCommand,
@@ -38,7 +38,7 @@ export const findCommandRefusal = async (
   }
 
   if (!isBotCommand(comment.body, command, botLogin)) {
-    return "the comment is not the command alone";
+    return "the comment is not the command";
   }
 
   const permission = await getRepositoryPermission(octokit, {
