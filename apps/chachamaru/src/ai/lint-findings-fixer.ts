@@ -16,7 +16,11 @@ import { z } from "zod";
 import { codeBlock } from "#sandbox/code-block.ts";
 import type { Sandbox } from "#sandbox/runner.ts";
 
-import { LINT_FINDINGS_MODEL, MODEL_PROVIDER_OPTIONS } from "./models.ts";
+import {
+  LINT_FINDINGS_MODEL,
+  LINT_FINDINGS_REASONING,
+  MODEL_PROVIDER_OPTIONS,
+} from "./models.ts";
 
 // How long the model may keep starting steps, its tool calls included; the
 // step under way when this runs out is the last. The request's deadline,
@@ -428,6 +432,7 @@ export const createModelLintFindingsFixer =
         },
         prompt: prompt(request),
         providerOptions: MODEL_PROVIDER_OPTIONS,
+        reasoning: LINT_FINDINGS_REASONING,
         stopWhen: [stepCountIs(MAX_STEPS), () => Date.now() >= lastStep],
         tools: sandboxTools(request),
       });

@@ -7,7 +7,12 @@ import type {
   ExclusionEditRequest,
 } from "#jobs/remove-expired-release-age-exclusions.ts";
 
-import { AGENT_MODEL, MODEL_PROVIDER_OPTIONS } from "./models.ts";
+import { finishedOutput } from "./finished-output.ts";
+import {
+  AGENT_MODEL,
+  AGENT_REASONING,
+  MODEL_PROVIDER_OPTIONS,
+} from "./models.ts";
 
 // How long the call may take, its retries included. A cleanup that runs out
 // of time fails, and the next day's run tries it again.
@@ -51,15 +56,19 @@ const outputSchema = z.object({
 export const createModelExclusionEditor =
   (model: LanguageModel = AGENT_MODEL): ExclusionEditor =>
   async (request) => {
-    const { output, response } = await generateText({
+    const result = await generateText({
       instructions,
       model,
       abortSignal: AbortSignal.timeout(TIMEOUT_MS),
       output: Output.object({ name: "edit", schema: outputSchema }),
       prompt: prompt(request),
       providerOptions: MODEL_PROVIDER_OPTIONS,
+      reasoning: AGENT_REASONING,
     });
 
     // The model that answered, for the Assisted-by trailer.
-    return { lineNumbers: output.deleteLines, model: response.modelId };
+    return {
+      lineNumbers: finishedOutput(result).deleteLines,
+      model: result.response.modelId,
+    };
   };

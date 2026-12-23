@@ -17,7 +17,7 @@ import type {
   IssueClassifier,
 } from "./complete-issue-metadata.ts";
 
-const MODEL = "anthropic/claude-sonnet-5.5";
+const MODEL = "provider/model";
 const REPOSITORY = "/repos/publira/agents";
 const ISSUE = `${REPOSITORY}/issues/465`;
 

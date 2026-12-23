@@ -2,6 +2,10 @@ import { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, it } from "vitest";
 
 import { createModelExclusionEditor } from "./exclusion-editor.ts";
+import { AGENT_REASONING } from "./models.ts";
+
+// A made-up model ID: the calls go to a stand-in.
+const MODEL = "provider/model";
 
 const usage = {
   inputTokens: {
@@ -19,7 +23,7 @@ describe(createModelExclusionEditor, () => {
       doGenerate: {
         content: [{ text: '{"deleteLines":[2,3]}', type: "text" }],
         finishReason: { raw: "stop", unified: "stop" },
-        response: { modelId: "anthropic/claude-sonnet-5.5" },
+        response: { modelId: MODEL },
         warnings: [],
         usage,
       },
@@ -40,7 +44,7 @@ describe(createModelExclusionEditor, () => {
       })
     ).resolves.toStrictEqual({
       lineNumbers: [2, 3],
-      model: "anthropic/claude-sonnet-5.5",
+      model: MODEL,
     });
 
     const sent = JSON.stringify(model.doGenerateCalls[0]?.prompt);
@@ -48,6 +52,7 @@ describe(createModelExclusionEditor, () => {
     expect(sent).toContain("- next@16.3.8");
     expect(sent).toContain("3:   - next@16.3.8");
     expect(sent).toContain("do not judge it");
+    expect(model.doGenerateCalls[0]?.reasoning).toBe(AGENT_REASONING);
   });
 
   it("rejects an answer that is not line numbers", async () => {
@@ -68,4 +73,30 @@ describe(createModelExclusionEditor, () => {
       })
     ).rejects.toThrow("No object generated");
   });
+
+  it.each([
+    ["with text that fits the schema", '{"deleteLines":[2]}'],
+    ["with cut-off text", '{"deleteLines":[2'],
+    ["without text", undefined],
+  ])(
+    "rejects a response whose schema was not enforced, %s",
+    async (_, text) => {
+      const model = new MockLanguageModelV4({
+        doGenerate: {
+          content: text === undefined ? [] : [{ text, type: "text" }],
+          finishReason: { raw: "schema_enforcement_failed", unified: "error" },
+          warnings: [],
+          usage,
+        },
+      });
+
+      await expect(
+        createModelExclusionEditor(model)({
+          lines: ["minimumReleaseAgeExclude:", "  - next@16.3.8"],
+          reason: "removing every entry leaves minimumReleaseAgeExclude empty",
+          selectors: ["next@16.3.8"],
+        })
+      ).rejects.toThrow(/did not finish its answer|No object generated/u);
+    }
+  );
 });
