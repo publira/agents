@@ -41,6 +41,26 @@ const TITLE = "chore(skills): update agent skills";
 const WORKTREE = "/tmp/repository";
 
 /**
+ * The directory npm takes for its project instead of the repository, in the
+ * sandbox. npm refuses to run in a project whose `devEngines` name another
+ * Node.js version than the sandbox's, though the update runs none of the
+ * project's code. This directory has no `package.json` and no installed
+ * packages, and the skills CLI still runs in the repository.
+ */
+const NPM_PREFIX = "/tmp";
+
+/** The arguments of the `npx` command that updates the skills. */
+const UPDATE_ARGS = [
+  "--prefix",
+  NPM_PREFIX,
+  "-y",
+  `skills@${SKILLS_VERSION}`,
+  "update",
+  "-p",
+  "-y",
+] as const;
+
+/**
  * How long the sandbox may live, within the 800 seconds the project allows
  * the Vercel Function that the schedule runs in, which updates every
  * repository at once. A clone and an update of publira/publira took 30
@@ -151,7 +171,7 @@ const updateInSandbox = async (
   const baseSha = head.trim();
 
   const update = await sandbox.run({
-    args: ["-y", `skills@${SKILLS_VERSION}`, "update", "-p", "-y"],
+    args: UPDATE_ARGS,
     cmd: "npx",
     cwd: WORKTREE,
     env: { CI: "true", NO_COLOR: "1" },
@@ -210,7 +230,7 @@ const pullRequestBody = (
   [
     "## Summary",
     "",
-    `\`npx skills@${SKILLS_VERSION} update -p -y\` updated the agent skills vendored in this repository from their sources:`,
+    `\`npx ${UPDATE_ARGS.join(" ")}\` updated the agent skills vendored in this repository from their sources:`,
     "",
     ...(skills.length === 0
       ? [
