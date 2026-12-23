@@ -78,7 +78,7 @@ An approval is bound to its commit, and the API changes neither a review's commi
 
 ### Renovate update auto-merge
 
-The auto-merge job (`src/jobs/auto-merge-renovate-update.ts`) runs after the approval job on every evaluated Renovate pull request, but it is a separate decision: `canAutoMerge` in `@publira/maintenance-policies`. `RENOVATE_AUTO_MERGE` turns it on and off without affecting approval. A decision applies to one head only. It requires the bot's own approval of the head as an equivalent update, not one on a maintainer's command, and evaluates the approval policy again on that head. It passes the head to GitHub (`expectedHeadOid`, or `sha` for a direct merge), so GitHub refuses the merge for any other head. Every evaluation makes the decision again, because GitHub does not enforce the approval policy. When the head moves, the approval is dismissed, or the decision no longer holds, the bot takes back its auto-merge or queue entry; it detects this by comparing when auto-merge was enabled with when the head was approved. The required checks and rulesets stay GitHub's to enforce. Keep the decision deterministic: no model takes part in it.
+The auto-merge job (`src/jobs/auto-merge-renovate-update.ts`) runs after the approval job on every evaluated Renovate pull request, but it is a separate decision: `canAutoMerge` in `@publira/maintenance-policies`. `RENOVATE_AUTO_MERGE` turns it on and off without affecting approval. A decision applies to one head only. It requires the bot's own approval of the head as an equivalent update, not one on a maintainer's command or on Codex's code review, and evaluates the approval policy again on that head. It passes the head to GitHub (`expectedHeadOid`, or `sha` for a direct merge), so GitHub refuses the merge for any other head. Every evaluation makes the decision again, because GitHub does not enforce the approval policy. When the head moves, the approval is dismissed, or the decision no longer holds, the bot takes back its auto-merge or queue entry; it detects this by comparing when auto-merge was enabled with when the head was approved. The required checks and rulesets stay GitHub's to enforce. Keep the decision deterministic: no model takes part in it.
 
 ### Approval on a command
 
@@ -87,6 +87,16 @@ The job that approves on a maintainer's command (`src/jobs/approve-on-command.ts
 An `issue_comment` event names no head, and it can be redelivered after a push. The job therefore compares the comment's time with that of the branch's last update, from the repository's activity, and not with a commit's date, which its author sets.
 
 GitHub counts only the last approval or request for changes from one reviewer. The job checks for the bot's request for changes in `confirm`, which `ensureReview` calls while the run holds the bot's only pending review, so that the disclosure review cannot submit one between the check and the approval.
+
+### Approval on Codex's code review
+
+The job that approves on Codex's code review (`src/jobs/approve-on-codex-review.ts`) and the one for commands share `src/jobs/own-approval.ts`: how they read the pull request, why they refuse, and how they submit. Keep a safeguard that applies to both there.
+
+`evaluateCodexReview` in `@publira/maintenance-policies` reads Codex's summary, whose format is observed and not documented. Anything it does not know in full is unverified, which neither approves nor takes an approval back. When OpenAI changes the format, support the new version there from real comments rather than loosening the schema. GitHub keeps Codex as the author of a comment that someone else edits, so the reader of the comments (`listIssueCommentsWithEditors`) has to go on returning the last editor.
+
+Its approval may be dismissed for reasons that do not concern the bot's others, so no other approval may be left out because this one stands, and the job dismisses only the reviews that start with its own marker. It tells its own dismissals, after which the head can be approved again, from everyone else's, which last, by the pull request's events.
+
+The job runs on Codex's comment, and at the end of the handler of the agent disclosures, not in a handler of its own for the same event: handlers of one event run at the same time, and the bot's request for changes has to be dismissed first.
 
 ### Issue metadata
 

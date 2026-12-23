@@ -67,6 +67,7 @@ export type { InstallationRepository } from "./installations.ts";
 export type {
   EnsureIssueCommentOptions,
   EnsureIssueCommentResult,
+  IssueCommentWithEditor,
   IssueLocation,
   MinimizeOutdatedIssueCommentsOptions,
 } from "./issue.ts";
@@ -76,6 +77,7 @@ export {
   findIssueComment,
   getParentIssue,
   issueLocationOf,
+  listIssueCommentsWithEditors,
   minimizeOutdatedIssueComments,
 } from "./issue.ts";
 
@@ -157,6 +159,7 @@ export type {
   EnsureReviewResult,
   MarkedReviewsOptions,
   MinimizeOutdatedReviewsOptions,
+  ReviewDismissal,
   ReviewEvent,
 } from "./review.ts";
 
@@ -164,6 +167,7 @@ export {
   dismissReview,
   ensureReview,
   isMarkedReview,
+  listReviewDismissals,
   listStandingChangeRequests,
   minimizeDismissedReviews,
   minimizeOutdatedReviews,

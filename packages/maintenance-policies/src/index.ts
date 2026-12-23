@@ -40,6 +40,14 @@ export type {
 
 export { canAutoMerge } from "./auto-merge.ts";
 
+export type { CodexReviewComment, CodexReviewVerdict } from "./codex-review.ts";
+
+export {
+  CODEX_LOGIN,
+  evaluateCodexReview,
+  isCodexReviewSummary,
+} from "./codex-review.ts";
+
 export type {
   FeatureBump,
   FeatureBumpsVerdict,

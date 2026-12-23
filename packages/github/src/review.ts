@@ -372,6 +372,48 @@ export const dismissReview = async (
   }
 };
 
+export interface ReviewDismissal {
+  reviewId: number;
+  /** Who dismissed it, or `undefined` once the account is deleted. */
+  dismissedBy: string | undefined;
+}
+
+// Octokit's types do not tell an issue's events apart by `event`.
+const dismissedEvent = z.object({
+  actor: z.object({ login: z.string() }).nullable(),
+  dismissed_review: z.object({ review_id: z.number() }),
+  event: z.literal("review_dismissed"),
+});
+
+/**
+ * Lists the dismissals of a pull request's reviews, oldest first. A review
+ * does not tell who dismissed it; the pull request's events do.
+ */
+export const listReviewDismissals = async (
+  octokit: Octokit,
+  { owner, repo, pullNumber }: PullRequestLocation
+): Promise<ReviewDismissal[]> => {
+  const events = await octokit.paginate(octokit.rest.issues.listEvents, {
+    issue_number: pullNumber,
+    per_page: 100,
+    owner,
+    repo,
+  });
+
+  return events.flatMap((event) => {
+    const { data } = dismissedEvent.safeParse(event);
+
+    return data === undefined
+      ? []
+      : [
+          {
+            dismissedBy: data.actor?.login,
+            reviewId: data.dismissed_review.review_id,
+          },
+        ];
+  });
+};
+
 export interface MinimizeOutdatedReviewsOptions extends PullRequestLocation {
   /**
    * The review the reviewer just submitted. Only its earlier reviews are

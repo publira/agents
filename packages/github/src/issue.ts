@@ -192,35 +192,28 @@ export interface MinimizeOutdatedIssueCommentsOptions extends IssueLocation {
   isOutdated?: (body: string) => boolean;
 }
 
-const commentNodes = z.object({
-  nodes: z.array(
-    z.object({
-      author: graphqlActor.nullable(),
-      body: z.string(),
-      fullDatabaseId: z.string().nullable(),
-      id: z.string(),
-      isMinimized: z.boolean(),
-    })
-  ),
-  pageInfo: z.object({
-    endCursor: z.string().nullable(),
-    hasNextPage: z.boolean(),
-  }),
-});
-
 const commentsResponse = z.object({
   repository: z.object({
-    issueOrPullRequest: z.object({ comments: commentNodes }),
+    issueOrPullRequest: z.object({
+      comments: z.object({
+        nodes: z.array(z.unknown()),
+        pageInfo: z.object({
+          endCursor: z.string().nullable(),
+          hasNextPage: z.boolean(),
+        }),
+      }),
+    }),
   }),
 });
 
-type CommentNode = z.infer<typeof commentNodes>["nodes"][number];
-
-const listCommentNodes = async (
+// Lists every comment of an issue or a pull request, oldest first, with the
+// given fields of `IssueComment`.
+const listCommentNodes = async <Node>(
   octokit: Octokit,
   location: IssueLocation,
+  selection: { fields: string; node: z.ZodType<Node> },
   after: string | null = null
-): Promise<CommentNode[]> => {
+): Promise<Node[]> => {
   const { owner, repo, issueNumber } = location;
 
   const response = await octokit.graphql(
@@ -233,13 +226,7 @@ const listCommentNodes = async (
       }
     }
     fragment page on IssueCommentConnection {
-      nodes {
-        id
-        fullDatabaseId
-        body
-        isMinimized
-        author { __typename login }
-      }
+      nodes { ${selection.fields} }
       pageInfo { hasNextPage endCursor }
     }`,
     { number: issueNumber, after, owner, repo }
@@ -248,12 +235,101 @@ const listCommentNodes = async (
   const { nodes, pageInfo } =
     commentsResponse.parse(response).repository.issueOrPullRequest.comments;
 
+  const parsed = nodes.map((node) => selection.node.parse(node));
+
   return pageInfo.hasNextPage
     ? [
-        ...nodes,
-        ...(await listCommentNodes(octokit, location, pageInfo.endCursor)),
+        ...parsed,
+        ...(await listCommentNodes(
+          octokit,
+          location,
+          selection,
+          pageInfo.endCursor
+        )),
       ]
-    : nodes;
+    : parsed;
+};
+
+const minimizableComment = {
+  fields: "id fullDatabaseId body isMinimized author { __typename login }",
+  node: z.object({
+    author: graphqlActor.nullable(),
+    body: z.string(),
+    fullDatabaseId: z.string().nullable(),
+    id: z.string(),
+    isMinimized: z.boolean(),
+  }),
+};
+
+export interface IssueCommentWithEditor {
+  id: number;
+  url: string;
+  body: string;
+  /**
+   * Who posted it, or `null` once the account is deleted. The login is spelled
+   * as the REST API does, and `id` is the user ID of a bot, unset for others.
+   */
+  author: { login: string; id?: number } | null;
+  /** The login of whoever last edited it, or `null` when nobody did. */
+  editor: string | null;
+}
+
+const editableComment = {
+  fields: `
+    fullDatabaseId
+    url
+    body
+    author { __typename login ... on Bot { databaseId } }
+    editor { __typename login }
+    lastEditedAt`,
+  node: z.object({
+    author: z
+      .object({
+        __typename: z.string(),
+        databaseId: z.number().nullish(),
+        login: z.string(),
+      })
+      .nullable(),
+    body: z.string(),
+    editor: graphqlActor.nullable(),
+    fullDatabaseId: z.coerce.number().int().positive(),
+    lastEditedAt: z.string().nullable(),
+    url: z.string(),
+  }),
+};
+
+/**
+ * Lists the comments on an issue or a pull request, oldest first, each with
+ * who last edited it. Whoever can write to a repository can edit the comments
+ * of others, which only GraphQL tells; body and editor come from one read, so
+ * they belong together. An edit by an account deleted since reads as one by
+ * `ghost`, as GitHub shows it.
+ */
+export const listIssueCommentsWithEditors = async (
+  octokit: Octokit,
+  location: IssueLocation
+): Promise<IssueCommentWithEditor[]> => {
+  const comments = await listCommentNodes(octokit, location, editableComment);
+
+  return comments.map(
+    ({ author, body, editor, fullDatabaseId, lastEditedAt, url }) => {
+      const unknownEditor = lastEditedAt === null ? null : "ghost";
+
+      return {
+        author:
+          author === null
+            ? null
+            : {
+                id: author.databaseId ?? undefined,
+                login: restLogin(author),
+              },
+        editor: editor === null ? unknownEditor : restLogin(editor),
+        id: fullDatabaseId,
+        body,
+        url,
+      };
+    }
+  );
 };
 
 /**
@@ -268,7 +344,8 @@ export const minimizeOutdatedIssueComments = async (
   options: MinimizeOutdatedIssueCommentsOptions
 ): Promise<number> => {
   const { author, marker, commentId, isOutdated = () => true } = options;
-  const comments = await listCommentNodes(octokit, options);
+
+  const comments = await listCommentNodes(octokit, options, minimizableComment);
 
   const outdated = comments.filter(
     (comment) =>
