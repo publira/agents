@@ -49,6 +49,7 @@ describe(readRepositoryFile, () => {
     );
 
     const headers = new Headers(fetchImpl.mock.calls[0]?.[1]?.headers);
+
     expect(headers.get("authorization")).toBe("token test-token");
   });
 
@@ -87,6 +88,7 @@ describe(readRepositoryFile, () => {
     ).resolves.toBe(content);
 
     const headers = new Headers(fetchImpl.mock.calls[1]?.[1]?.headers);
+
     expect(headers.get("accept")).toBe("application/vnd.github.v3.raw");
     expect(String(fetchImpl.mock.calls[1]?.[0])).toBe(
       "https://api.github.com/repos/publira/agents/contents/pnpm-workspace.yaml?ref=main"

@@ -1019,6 +1019,7 @@ describe(applyLintFixes, () => {
       const fixer = vi.fn<LintFindingsFixer>();
 
       const result = await run(github, sandbox, { fixer });
+
       expect(result).toMatchObject({
         exitCode: 1,
         headSha: fixture.headSha,
@@ -1071,6 +1072,7 @@ describe(applyLintFixes, () => {
     });
 
     const fetch = sandbox.commands.find(({ args }) => args?.includes("fetch"));
+
     expect(fetch?.args?.slice(0, 2)).toStrictEqual([
       "-c",
       `http.extraHeader=Authorization: Basic ${Buffer.from("x-access-token:read-token").toString("base64")}`,
@@ -1177,6 +1179,7 @@ describe("applyLintFixes with a model for the findings", () => {
     // The model got the check and the automatic fix's diff, and nothing
     // else, in a sandbox cut off from the network.
     const [request] = fixer.mock.calls[0] ?? [];
+
     expect(request).toMatchObject({
       command: "pnpm exec ultracite check",
       output: "debugger statement\n",
@@ -1236,6 +1239,7 @@ describe("applyLintFixes with a model for the findings", () => {
 
     // The check's timeout, and the Git commands around it.
     const [request] = fixer.mock.calls[0] ?? [];
+
     expect(request?.deadline).toBe(sandbox.stopsAt() - 165_000);
   });
 
@@ -1477,6 +1481,7 @@ describe("applyLintFixes with a model for the findings", () => {
     const { fixer } = modelWriting(sandbox, { "src/index.ts": FIXED_SCRIPT });
 
     const result = await run(github, sandbox, { fixer });
+
     expect(result).toStrictEqual({
       exitCode: 1,
       // The log says the model ran, and what it changed.

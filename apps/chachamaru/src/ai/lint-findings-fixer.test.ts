@@ -164,6 +164,7 @@ describe(createModelLintFindingsFixer, () => {
     await createModelLintFindingsFixer(model)(request(fakeSandbox()));
 
     const sent = JSON.stringify(model.doGenerateCalls[0]?.prompt);
+
     expect(sent).toContain("`pnpm exec ultracite check` fails");
     expect(sent).toContain("src/index.ts: debugger statement");
     expect(sent).toContain("`ultracite fix` changed nothing.");
@@ -193,6 +194,7 @@ describe(createModelLintFindingsFixer, () => {
     });
 
     const sent = JSON.stringify(model.doGenerateCalls[0]?.prompt);
+
     expect(sent).toContain("-# Comic Viewer \\n+# Comic Viewer");
   });
 
@@ -419,6 +421,7 @@ describe(createModelLintFindingsFixer, () => {
     );
 
     const [command] = vi.mocked(sandbox.run).mock.calls[0] ?? [];
+
     expect(command?.timeoutMs).toBeLessThanOrEqual(10_000);
   });
 

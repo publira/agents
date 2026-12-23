@@ -142,14 +142,18 @@ describe("pull_request", () => {
     );
 
     expect(evaluated()).toStrictEqual([31]);
+
     const [options] = evaluate.mock.calls[0] ?? [];
+
     expect(options).toMatchObject({
       owner: "publira",
       repo: "agents",
       reviewer: BOT,
       settings: { renovateAutoMerge: true },
     });
+
     options?.log("info", "line");
+
     expect(context.log).toHaveBeenCalledWith("info", "line", {
       installation: 42,
     });
@@ -269,7 +273,9 @@ describe("check_suite", () => {
 
       expect(fixed()).toStrictEqual([31]);
       expect(evaluated()).toStrictEqual([]);
+
       const [options] = fixLint.mock.calls[0] ?? [];
+
       expect(options).toMatchObject({
         dryRun: false,
         lintFix: { createReadToken: expect.any(Function), sandbox },
@@ -282,7 +288,9 @@ describe("check_suite", () => {
         expect.any(Function),
         DEADLINE
       );
+
       options?.log("info", "line");
+
       expect(context.log).toHaveBeenCalledWith("info", "line", {
         installation: 42,
       });

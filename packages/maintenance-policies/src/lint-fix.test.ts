@@ -198,6 +198,7 @@ describe(evaluateLintFindingsFix, () => {
     "// @ts-nocheck",
   ])("refuses a fix that adds %s", (text) => {
     const suppression = { lineNumber: 1, path: "src/index.ts", text };
+
     expect(
       evaluateLintFindingsFix({
         ...fix,

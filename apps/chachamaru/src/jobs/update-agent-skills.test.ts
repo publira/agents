@@ -686,6 +686,7 @@ describe(updateAgentSkills, () => {
     });
 
     const header = `Authorization: Basic ${Buffer.from("x-access-token:ghs_read").toString("base64")}`;
+
     expect(sandbox.commands[0]?.args).toStrictEqual([
       "-c",
       `http.extraHeader=${header}`,

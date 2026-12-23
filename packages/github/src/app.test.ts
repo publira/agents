@@ -24,6 +24,7 @@ const jwtClaimsSchema = z.object({ iss: z.number() });
 
 const jwtClaims = (authorization: string | null) => {
   const [scheme, jwt] = authorization?.split(" ") ?? [];
+
   expect(scheme?.toLowerCase()).toBe("bearer");
 
   return jwtClaimsSchema.parse(

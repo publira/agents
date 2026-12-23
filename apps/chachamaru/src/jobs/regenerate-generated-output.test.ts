@@ -1007,6 +1007,7 @@ describe(regenerateGeneratedOutput, () => {
     });
 
     const fetch = sandbox.commands.find(({ args }) => args?.includes("fetch"));
+
     expect(fetch?.args?.slice(0, 2)).toStrictEqual([
       "-c",
       `http.extraHeader=Authorization: Basic ${Buffer.from("x-access-token:read-token").toString("base64")}`,

@@ -74,7 +74,9 @@ describe(receiveWebhook, () => {
     vi.useRealTimers();
 
     expect(response.status).toBe(202);
+
     await settle();
+
     // The function's 800 seconds count from the request.
     expect(handler).toHaveBeenCalledWith(
       { id: "delivery-1", name: "pull_request", payload },
@@ -91,8 +93,10 @@ describe(receiveWebhook, () => {
       installation: 42,
       repository: "publira/agents",
     });
+
     // The handler's lines name the delivery.
     handler.mock.calls[0]?.[1].log("info", "line", { pullRequest: 31 });
+
     expect(log).toHaveBeenCalledWith("info", "line", {
       delivery: "delivery-1",
       event: "pull_request",
@@ -184,6 +188,7 @@ describe(combineWebhookHandlers, () => {
     );
 
     expect(Object.keys(handlers)).toStrictEqual(["pull_request", "issues"]);
+
     await handlers.pull_request?.(delivery, context);
 
     expect(first).toHaveBeenCalledWith(delivery, context);

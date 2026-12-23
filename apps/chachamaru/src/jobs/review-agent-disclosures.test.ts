@@ -199,6 +199,7 @@ describe(reviewAgentDisclosures, () => {
     await github.run();
 
     github.pull.body = FIXED;
+
     await expect(github.run()).resolves.toMatchObject({
       reviews: [1],
       status: "dismissed",
@@ -209,6 +210,7 @@ describe(reviewAgentDisclosures, () => {
     await expect(github.run()).resolves.toMatchObject({ status: "left" });
 
     github.pull.body = "Text.";
+
     await expect(github.run()).resolves.toMatchObject({
       reviews: [2],
       status: "requested",
@@ -226,6 +228,7 @@ describe(reviewAgentDisclosures, () => {
     await github.run();
 
     const body = github.reviews[0]?.body ?? "";
+
     expect(body.startsWith(AGENT_DISCLOSURES_MARKER)).toBeTruthy();
     expect(body).toContain(`does not:\n\n\`\`\`text\n${CODEX}\n\`\`\``);
     expect(body).toContain(`\`\`\`text\n${CLAUDE}\n${CODEX}\n\`\`\``);
@@ -307,7 +310,9 @@ describe(reviewAgentDisclosures, () => {
     github.reviews.push(...structuredClone(others));
 
     await expect(github.run()).resolves.toMatchObject({ reviews: [4] });
+
     github.pull.body = FIXED;
+
     await expect(github.run()).resolves.toMatchObject({
       reviews: [4],
       status: "dismissed",
@@ -366,6 +371,7 @@ describe(reviewAgentDisclosures, () => {
     const before = github.writes.length;
 
     github.pull.messages.push(`fix: y\n\n${CODEX}`);
+
     await expect(github.run({ dryRun: true })).resolves.toMatchObject({
       reviews: [1],
       status: "would-update",
@@ -373,6 +379,7 @@ describe(reviewAgentDisclosures, () => {
 
     github.pull.messages.pop();
     github.pull.body = FIXED;
+
     await expect(github.run({ dryRun: true })).resolves.toMatchObject({
       reviews: [1],
       status: "would-dismiss",
