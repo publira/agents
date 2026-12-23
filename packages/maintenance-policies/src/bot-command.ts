@@ -5,6 +5,20 @@ export type BotCommand = "approve" | "trim-after-trailers";
 // rather than gives one.
 const INDENTED_CODE = /^(?: {4}| {0,3}\t)/u;
 
+// A line of three or more `-`, `*`, or `_`, which Markdown shows as a rule.
+const THEMATIC_BREAK = /^ {0,3}(?<mark>[-*_])[ \t]*(?:\k<mark>[ \t]*){2,}$/u;
+
+const isBlank = (line: string): boolean => line.trim() === "";
+
+/**
+ * Whether what follows a command is a footer: a blank line and then a thematic
+ * break, whatever comes after it. Without the blank line, `---` makes the
+ * command a heading.
+ */
+const isFooter = ([first = "", ...others]: readonly string[]): boolean =>
+  isBlank(first) &&
+  THEMATIC_BREAK.test(others.find((line) => !isBlank(line)) ?? "");
+
 const mentionOf = (botLogin: string): string =>
   `@${botLogin.replace(/\[bot\]$/u, "")}`;
 
@@ -16,19 +30,23 @@ export const formatBotCommand = (
 
 /**
  * Whether a comment gives the bot a command: the command after a mention of
- * the bot, and nothing else in the whole comment. A command that is quoted,
- * shown as code, or part of a longer text is only talked about, and does not
- * count.
+ * the bot, and nothing else in the whole comment but a footer, which tools
+ * append to the comments they post. A command that is quoted, shown as code, or
+ * part of a longer text is only talked about, and does not count.
  */
 export const isBotCommand = (
   body: string,
   command: BotCommand,
   botLogin: string
 ): boolean => {
-  const lines = body.split(/\r?\n/u).filter((line) => line.trim() !== "");
-  const [line = ""] = lines;
+  const lines = body.split(/\r?\n/u);
+  const start = lines.findIndex((candidate) => !isBlank(candidate));
+  const line = lines[start] ?? "";
+  const rest = lines.slice(start + 1);
 
-  if (lines.length !== 1 || INDENTED_CODE.test(line)) {
+  const isAlone = rest.every(isBlank) || isFooter(rest);
+
+  if (!isAlone || INDENTED_CODE.test(line)) {
     return false;
   }
 

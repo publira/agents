@@ -90,12 +90,12 @@ describe(trimAfterTrailers, () => {
     [
       "a comment that mentions the command",
       { body: `Say \`${COMMAND}\`` },
-      "the comment is not the command alone",
+      "the comment is not the command",
     ],
     [
       "another command",
       { body: "@chachamaru-bot approve" },
-      "the comment is not the command alone",
+      "the comment is not the command",
     ],
   ])("ignores %s", async (_label, comment, reason) => {
     const github = fakePullRequest();

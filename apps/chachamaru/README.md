@@ -316,7 +316,7 @@ The bot approves an open pull request that is not a draft, whoever opened it, wh
 @chachamaru-bot approve
 ```
 
-The command has to be the whole comment, written on the pull request's conversation: one that is quoted, shown as code, part of a longer text, or left in a review or by a bot account does nothing, and so does an edit that turns a comment into one. The commenter has to be able to write to the repository, and may be the pull request's author, whose own approval GitHub refuses. The bot cannot approve a pull request it opened itself; leave that to another reviewer.
+The command has to be the whole comment, written on the pull request's conversation, except for a footer below it, which some tools append to the comments they post: the bot ignores everything from a blank line followed by a thematic break, such as `---`, whatever it says, so do not put a remark there that takes the command back. A command that is quoted, shown as code, part of a longer text, or left in a review or by a bot account does nothing, and so does an edit that turns a comment into one. The commenter has to be able to write to the repository, and may be the pull request's author, whose own approval GitHub refuses. The bot cannot approve a pull request it opened itself; leave that to another reviewer.
 
 The approval is a review by the App of the head the command was given for, and names the maintainer and links the comment. It does not mean that anyone reviewed the changes: the bot checks nothing about them, and the required checks, the other reviews, and the merge stay GitHub's to decide. It dismisses no other reviewer's review and resolves no thread. The bot refuses, and logs why, when:
 
