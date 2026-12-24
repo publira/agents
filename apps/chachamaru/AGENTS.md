@@ -9,6 +9,7 @@ Chachamaru is an eve app deployed to Vercel. It hosts GitHub-facing maintenance 
 The rest of `src/` is grouped by what a module works with, and nothing sits in `src/` itself:
 
 - `src/webhooks/`: the handlers of GitHub's webhook events;
+- `src/endpoints/`: the handlers of the requests that the bot's public routes answer;
 - `src/ai/`: the models and the steps that call them;
 - `src/sandbox/`: the Vercel Sandboxes the jobs create, and reading what came out of them;
 - `src/runtime/`: what the deployment provides, its GitHub App, its switches, and its log.
@@ -42,7 +43,7 @@ eve is in preview and changes quickly. Read the docs bundled with the installed 
 
 Every model the bot uses is an AI Gateway model ID in `src/ai/models.ts`, the agent's included, which `agent/agent.ts` imports; name a model there, not where it is called. A new model constant refers to `BASE_MODEL`, the only place that names a version, unless its job needs another model, and has its reasoning effort beside it, which the call passes as `reasoning`. A call that asks for structured output reads it through `finishedOutput` (`src/ai/finished-output.ts`), which rejects a response the model did not finish. On Vercel the deployment reaches the gateway through the project's OIDC token; locally, `eve dev` asks for a connection. A job that needs a model for one narrow step calls it with the AI SDK outside an agent session, as `src/ai/exclusion-editor.ts` does. A model that has to work on a repository's files, as `src/ai/lint-findings-fixer.ts` does on the lint findings the automatic fix leaves, runs in a loop of tool calls with the AI SDK too, with `bash`, `read_file`, `edit_file`, and `write_file` tools that run in the job's sandbox. The job, not the model, then checks the result and decides what it commits; keep that decision in the job and the policies.
 
-The `eve` channel accepts Vercel OIDC and, under `eve dev`, localhost. Add an authenticator before exposing a route to anyone else. The one exception is `GET /schemas/:name/:file` (`agent/channels/schemas.ts`), which serves the JSON Schemas of the files under `.chachamaru/`, such as `REGENERATION_CONFIG_JSON_SCHEMA` from `@publira/maintenance-policies` at its `$id`: it returns a public document generated from the parser's Zod definition and reaches neither the agent nor GitHub.
+The `eve` channel accepts Vercel OIDC and, under `eve dev`, localhost. Add an authenticator before exposing a route to anyone else. There are two exceptions. One is `GET /schemas/:name/:file` (`agent/channels/schemas.ts`), which serves the JSON Schemas of the files under `.chachamaru/`, such as `REGENERATION_CONFIG_JSON_SCHEMA` from `@publira/maintenance-policies` at its `$id`: it returns a public document generated from the parser's Zod definition and reaches neither the agent nor GitHub. The other is `POST /review-size` (`agent/channels/review-size.ts`), described under [Review size](#review-size).
 
 The agent uses no sandbox. `agent/agent.ts` sets `defaultTools: false`, which leaves the agent only its own tools, and `agent/sandbox.ts` replaces eve's default sandbox, which is a Vercel Sandbox on Vercel, with a provider that prepares nothing and refuses to start. Add a sandbox only for a feature that needs one, and say why in the pull request.
 
@@ -113,6 +114,12 @@ A job that adds, removes, or acts on a label adds its name to `JOB_LABELS` there
 Nothing records that metadata was left empty on purpose. Metadata that may stay empty must therefore never be what makes the reconciliation evaluate an issue in every run; `listRequiredIssueMetadataGaps` names only what an evaluation fills in. `RECONCILIATION_INTERVAL_MS` has to match the cron of `agent/schedules/complete-issue-metadata.ts`.
 
 GitHub clears an issue's field values when it is sent an empty list of them, even by the request that adds values, and the `PUT` request replaces all of them. Write them only through `addIssueFieldValues`.
+
+### Review size
+
+The job that labels a pull request's review size (`src/jobs/label-review-size.ts`) and the endpoint that scores a diff before there is one (`src/endpoints/review-size.ts`) have to agree on the same changes, so keep whatever decides a score in `review-size.ts` of `@publira/maintenance-policies`. A repository gets weights of its own there, and is never scored by another's. The README's table of coefficients has to match them.
+
+Diffs of private repositories and of security advisories reach the endpoint. Log nothing of the request's body, not even a path in it or an error message that quotes it, and keep the test that asserts so. The endpoint takes no credentials: do not have it answer anything about a repository beyond the score of the diff it was sent, or accept a caller's GitHub token.
 
 ### Webhooks
 

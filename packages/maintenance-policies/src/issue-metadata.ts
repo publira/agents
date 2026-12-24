@@ -97,7 +97,8 @@ export interface IssueMetadataResolution {
 }
 
 // Labels a maintenance job of the bot adds, removes, or acts on. A new job
-// that uses a label adds it here.
+// that uses a label adds it here. The `size/*` labels are left out below by
+// their prefix.
 const JOB_LABELS = new Set([AI_ASSISTED_LABEL, WAITING_FOR_RELEASE_LABEL]);
 
 // Names of labels that say what has been decided about an issue, or what it
