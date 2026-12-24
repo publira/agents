@@ -113,6 +113,8 @@ export const fakeReviewedPullRequest = (
   const permissions = new Map<string, string>();
   /** What GitHub answers a dismissal with. */
   const dismissing = { status: 200 };
+  /** What GitHub answers a request to minimize a review with. */
+  const minimizing = { status: 200 };
 
   const reviews: FakeReview[] = initialReviews.map((review, index) => ({
     body: "",
@@ -177,6 +179,10 @@ export const fakeReviewedPullRequest = (
     query = "",
     variables,
   }: z.infer<typeof request>): Response => {
+    if (query.includes("minimizeComment") && minimizing.status !== 200) {
+      return refuse(minimizing.status);
+    }
+
     if (query.includes("minimizeComment")) {
       minimized.push(variables?.id ?? "");
 
@@ -378,6 +384,7 @@ export const fakeReviewedPullRequest = (
     dismissals,
     events,
     minimized,
+    minimizing,
     octokit,
     permissions,
     pull,

@@ -14,18 +14,21 @@ import {
   findObjection,
   findRefusal,
   findStandingApproval,
+  isDismissedApproval,
+  minimizeOutdatedApprovals,
   readPullRequestState,
   submitApproval,
+  summarizeOutdatedApprovals,
   withdrawalMessage,
 } from "./own-approval.ts";
 import type {
+  OutdatedApprovals,
   OwnApprovalOptions,
   OwnReview,
   PullRequestState,
 } from "./own-approval.ts";
 import { resolveAnsweredCodexThreads } from "./resolve-answered-codex-threads.ts";
 import type { AnsweredCodexThreads } from "./resolve-answered-codex-threads.ts";
-import { AGENT_DISCLOSURES_MARKER } from "./review-agent-disclosures.ts";
 
 const MARKER_START = "<!-- chachamaru:codex-review-approval ";
 
@@ -68,6 +71,8 @@ export type ApproveOnCodexReviewResult = {
       status: "approved";
       /** `created` is `false` when a concurrent run submitted it. */
       review: { id: number; created: boolean };
+      /** Set once this run submitted the approval, if it still stands. */
+      outdatedReviews?: OutdatedApprovals;
       summaryId: number;
       /**
        * Codex's answered threads it resolved, left to the run that submitted
@@ -191,11 +196,8 @@ const isDismissedDeliberately = async (
   { pullRequest, reviews }: CodexReviewState
 ): Promise<boolean> => {
   const dismissed = reviews.filter(
-    ({ body, commitId, state }) =>
-      state === "DISMISSED" &&
-      commitId === pullRequest.headSha &&
-      // Its requests for changes; all its other reviews approve.
-      !body.startsWith(AGENT_DISCLOSURES_MARKER)
+    (review) =>
+      isDismissedApproval(review) && review.commitId === pullRequest.headSha
   );
 
   if (dismissed.length === 0) {
@@ -269,7 +271,9 @@ const reviewBody = (marker: string, headSha: string, summaryUrl: string) =>
  * Everything is read again right before the approval is submitted, and after
  * it, to dismiss it when what it relied on changed meanwhile. Only once the
  * approval stands after that does the run that submitted it resolve Codex's
- * answered review threads, which would otherwise keep blocking the merge.
+ * answered review threads, which would otherwise keep blocking the merge, and
+ * then minimize the bot's dismissed approvals before it as outdated. A failure
+ * of either leaves the approval standing.
  */
 export const approveOnCodexReview = async (
   options: ApproveOnCodexReviewOptions
@@ -363,15 +367,24 @@ export const approveOnCodexReview = async (
     };
   }
 
-  return {
-    ...result,
-    status: "approved",
-    ...(review.created && {
-      threads: await resolveAnsweredCodexThreads({
+  const threads = review.created
+    ? await resolveAnsweredCodexThreads({
         ...options,
         author: after.state.pullRequest.author,
-      }),
-    }),
+      })
+    : undefined;
+
+  const outdatedReviews = await minimizeOutdatedApprovals(
+    options,
+    after.state,
+    review
+  );
+
+  return {
+    ...result,
+    ...(outdatedReviews !== undefined && { outdatedReviews }),
+    status: "approved",
+    ...(threads !== undefined && { threads }),
   };
 };
 
@@ -393,6 +406,9 @@ export const summarizeApproveOnCodexReviewResult = (
     answeredThreads: threads?.answered,
     codexSummary: "summaryId" in result ? result.summaryId : undefined,
     headSha: result.headSha,
+    ...summarizeOutdatedApprovals(
+      result.status === "approved" ? result.outdatedReviews : undefined
+    ),
     modelInvoked: false,
     reason: "reason" in result ? result.reason : undefined,
     resolveError: threads?.failure?.error,

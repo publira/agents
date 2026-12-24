@@ -114,6 +114,7 @@ describe(approveOnCodexReview, () => {
 
     await expect(github.run()).resolves.toStrictEqual({
       headSha: HEAD,
+      outdatedReviews: { minimized: 0 },
       review: { created: true, id: 100 },
       status: "approved",
       summaryId: 60,
@@ -439,6 +440,82 @@ describe(approveOnCodexReview, () => {
     }
   );
 
+  it("minimizes its dismissed approvals once it approves a new head", async () => {
+    const github = fakePullRequest([
+      { body: approvalCommandMarker(50), state: "DISMISSED" },
+      // The run itself takes this one back.
+      { body: own },
+      { body: "Approved as the same update.", state: "DISMISSED" },
+      { body: AGENT_DISCLOSURES_MARKER, state: "DISMISSED" },
+      { state: "DISMISSED", user: { login: "yykamei" } },
+      { body: "Approved as the same update." },
+    ]);
+
+    push(github);
+    github.report({ commit_sha: NEW_HEAD });
+
+    await expect(github.run()).resolves.toMatchObject({
+      outdatedReviews: { minimized: 3 },
+      status: "approved",
+    });
+    expect(github.minimized).toStrictEqual(["1", "2", "3"]);
+  });
+
+  it("keeps the approval when minimizing the dismissed ones fails", async () => {
+    const github = fakePullRequest([{ body: own }]);
+    push(github);
+    github.report({ commit_sha: NEW_HEAD });
+    github.minimizing.status = 403;
+
+    await expect(github.run()).resolves.toMatchObject({
+      outdatedReviews: { error: expect.any(String), status: 403 },
+      status: "approved",
+    });
+    expect(github.states()).toStrictEqual(["DISMISSED", "APPROVED"]);
+  });
+
+  it("minimizes nothing when it does not approve or its approval does not stand", async () => {
+    const dismissed = {
+      body: own,
+      commit_id: NEW_HEAD,
+      state: "DISMISSED",
+    };
+
+    const skipped = fakePullRequest([dismissed]);
+    skipped.report(FINDINGS);
+
+    await expect(skipped.run()).resolves.toMatchObject({ status: "skipped" });
+
+    const withdrawn = fakePullRequest([dismissed]);
+    withdrawn.after.set("POST /reviews/101/events", () => {
+      withdrawn.report(FINDINGS);
+    });
+
+    await expect(withdrawn.run()).resolves.toMatchObject({
+      status: "withdrawn",
+    });
+    expect([...skipped.minimized, ...withdrawn.minimized]).toStrictEqual([]);
+  });
+
+  it("does not bring back an approval someone dismissed once it is minimized", async () => {
+    const github = fakePullRequest([{ body: own, state: "DISMISSED" }]);
+    github.events.push(dismissedEvent(1, "ykzts"));
+    push(github);
+    github.report({ commit_sha: NEW_HEAD });
+    await github.run();
+
+    expect(github.minimized).toStrictEqual(["1"]);
+
+    // The branch goes back to the first head.
+    github.pull.sha = HEAD;
+    github.report({});
+
+    await expect(github.run()).resolves.toMatchObject({
+      reason: "someone dismissed the bot's approval of the head",
+      status: "skipped",
+    });
+  });
+
   it("submits nothing when a command approves the head meanwhile", async () => {
     const github = fakePullRequest();
     github.after.set("POST /reviews", () => {
@@ -484,7 +561,9 @@ describe(approveOnCodexReview, () => {
   });
 
   it("writes nothing in a dry run", async () => {
-    const github = fakePullRequest();
+    const github = fakePullRequest([
+      { body: own, commit_id: NEW_HEAD, state: "DISMISSED" },
+    ]);
 
     await expect(github.run({ dryRun: true })).resolves.toStrictEqual({
       headSha: HEAD,
@@ -501,6 +580,7 @@ describe(approveOnCodexReview, () => {
       withdrawn: { reviews: [1] },
     });
     expect([...github.writes, ...withdrawing.writes]).toStrictEqual([]);
+    expect(github.minimized).toStrictEqual([]);
   });
 });
 
@@ -618,6 +698,25 @@ describe("Codex's answered review threads", () => {
     expect(github.resolved()).toStrictEqual(["first", "second"]);
   });
 
+  it("minimizes the dismissed approvals even when a thread stays open", async () => {
+    const github = fakeThreads({ answered: [CODEX, YKZTS] });
+    github.unresolvable.add("answered");
+    github.reviews.push({
+      body: own,
+      commit_id: NEW_HEAD,
+      id: 1,
+      state: "DISMISSED",
+      user: { login: BOT },
+    });
+
+    await expect(github.run()).resolves.toMatchObject({
+      outdatedReviews: { minimized: 1 },
+      status: "approved",
+      threads: { failure: { error: expect.any(String) }, resolved: 0 },
+    });
+    expect(github.minimized).toStrictEqual(["1"]);
+  });
+
   it("keeps the approval when a replier's permission cannot be read", async () => {
     const github = fakeThreads({ answered: [CODEX, YKZTS] });
     github.pull.author = "someone";
@@ -666,6 +765,9 @@ describe(summarizeApproveOnCodexReviewResult, () => {
       answeredThreads: ["https://github.com/a", "https://github.com/b"],
       codexSummary: 60,
       headSha: HEAD,
+      minimizeError: undefined,
+      minimizeErrorStatus: undefined,
+      minimizedReviews: undefined,
       modelInvoked: false,
       reason: undefined,
       resolveError: "Forbidden",
@@ -684,5 +786,31 @@ describe(summarizeApproveOnCodexReviewResult, () => {
         status: "already-approved",
       })
     ).toMatchObject({ review: 1, reviewCreated: false });
+  });
+
+  it("tells how many reviews it minimized, or why it could not", () => {
+    const approved = {
+      headSha: HEAD,
+      review: { created: true, id: 100 },
+      status: "approved",
+      summaryId: 60,
+    } as const;
+
+    expect(
+      summarizeApproveOnCodexReviewResult({
+        ...approved,
+        outdatedReviews: { minimized: 2 },
+      })
+    ).toMatchObject({ minimizeError: undefined, minimizedReviews: 2 });
+    expect(
+      summarizeApproveOnCodexReviewResult({
+        ...approved,
+        outdatedReviews: { error: "Forbidden", status: 403 },
+      })
+    ).toMatchObject({
+      minimizeError: "Forbidden",
+      minimizeErrorStatus: 403,
+      minimizedReviews: undefined,
+    });
   });
 });

@@ -164,6 +164,7 @@ export type {
   EnsureReviewOptions,
   EnsureReviewResult,
   MarkedReviewsOptions,
+  MinimizeDismissedApprovalsOptions,
   MinimizeOutdatedReviewsOptions,
   ReviewDismissal,
   ReviewEvent,
@@ -175,6 +176,7 @@ export {
   isMarkedReview,
   listReviewDismissals,
   listStandingChangeRequests,
+  minimizeDismissedApprovals,
   minimizeDismissedReviews,
   minimizeOutdatedReviews,
 } from "./review.ts";

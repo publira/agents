@@ -97,11 +97,13 @@ GitHub counts only the last approval or request for changes from one reviewer. T
 
 ### Approval on Codex's code review
 
-The job that approves on Codex's code review (`src/jobs/approve-on-codex-review.ts`) and the one for commands share `src/jobs/own-approval.ts`: how they read the pull request, why they refuse, and how they submit. Keep a safeguard that applies to both there.
+The job that approves on Codex's code review (`src/jobs/approve-on-codex-review.ts`) and the one for commands share `src/jobs/own-approval.ts`: how they read the pull request, why they refuse, how they submit, and how they minimize the bot's dismissed approvals afterwards. Keep a safeguard that applies to both there.
 
 `evaluateCodexReview` in `@publira/maintenance-policies` reads Codex's summary, whose format is observed and not documented. Anything it does not know in full is unverified, which neither approves nor takes an approval back. When OpenAI changes the format, support the new version there from real comments rather than loosening the schema. GitHub keeps Codex as the author of a comment that someone else edits, so the reader of the comments (`listIssueCommentsWithEditors`) has to go on returning the last editor.
 
 Its approval may be dismissed for reasons that do not concern the bot's others, so no other approval may be left out because this one stands, and the job dismisses only the reviews that start with its own marker. It tells its own dismissals, after which the head can be approved again, from everyone else's, which last, by the pull request's events.
+
+A dismissed review does not tell whether it approved, so `isDismissedApproval` and `minimizeDismissedApprovals` from `@publira/github` take every dismissed review of the bot for an approval that does not start with the marker of its requests for changes. A job that starts to submit another kind of review has to be told apart there too. Do not minimize with `minimizeOutdatedReviews` here: it also hides the approvals that still stand on other grounds.
 
 Only the run that submitted the approval, once it stands after the final check, resolves Codex's answered threads (`src/jobs/resolve-answered-codex-threads.ts`). `findAnsweredCodexThreads` in `@publira/maintenance-policies` decides which, without judging a reply. A failure there must never fail the job, whose approval stands without it.
 

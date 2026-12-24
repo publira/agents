@@ -565,3 +565,43 @@ export const minimizeDismissedReviews = async (
 
   return dismissed.length;
 };
+
+export interface MinimizeDismissedApprovalsOptions extends MinimizeOutdatedReviewsOptions {
+  /**
+   * What the reviewer's requests for changes start with. GitHub does not keep
+   * whether a dismissed review approved or requested changes, so this is what
+   * tells them apart.
+   */
+  changeRequestMarker: string;
+}
+
+/**
+ * Minimizes, as outdated, the reviewer's dismissed approvals of a pull request
+ * submitted before the given review, whoever dismissed them. Unlike
+ * {@link minimizeOutdatedReviews}, it leaves the approvals that still stand,
+ * and the dismissed requests for changes, as they are, and so too the reviews
+ * already minimized, later ones, and those of other users. Returns how many it
+ * minimized.
+ */
+export const minimizeDismissedApprovals = async (
+  octokit: Octokit,
+  options: MinimizeDismissedApprovalsOptions
+): Promise<number> => {
+  const reviews = await listReviewNodes(octokit, options);
+
+  const dismissed = reviews.filter(
+    ({ author, body, fullDatabaseId, isMinimized, state }) =>
+      author !== null &&
+      restLogin(author) === options.reviewer &&
+      state === "DISMISSED" &&
+      !body.startsWith(options.changeRequestMarker) &&
+      // Review IDs grow with each review a pull request gets.
+      fullDatabaseId !== null &&
+      BigInt(fullDatabaseId) < BigInt(options.reviewId) &&
+      !isMinimized
+  );
+
+  await minimizeReviews(octokit, dismissed, "OUTDATED");
+
+  return dismissed.length;
+};

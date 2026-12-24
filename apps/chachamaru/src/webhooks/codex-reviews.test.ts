@@ -138,6 +138,32 @@ describe(createCodexReviewHandlers, () => {
     );
   });
 
+  it("warns when the approval stands but the dismissed ones stay expanded", async () => {
+    const { context, handlers, log } = setup({
+      approve: vi.fn<typeof approveOnCodexReview>(() =>
+        Promise.resolve({
+          headSha: "head",
+          outdatedReviews: { error: "Forbidden", status: 403 },
+          review: { created: true, id: 100 },
+          status: "approved",
+          summaryId: 60,
+        })
+      ),
+    });
+
+    await handlers.issue_comment(delivery(), context);
+
+    expect(log).toHaveBeenCalledWith(
+      "warn",
+      "Codex review evaluated",
+      expect.objectContaining({
+        minimizeError: "Forbidden",
+        minimizeErrorStatus: 403,
+        status: "approved",
+      })
+    );
+  });
+
   it("logs a job that threw", async () => {
     const { context, handlers, log } = setup({
       approve: vi.fn<typeof approveOnCodexReview>(() =>

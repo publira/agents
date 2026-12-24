@@ -90,9 +90,13 @@ export const createCodexReviewHandlers = ({
       });
 
       const summary = summarizeApproveOnCodexReviewResult(result);
-      // A failure to resolve Codex's threads leaves the approval standing.
+
+      // A failure to minimize the dismissed approvals or to resolve Codex's
+      // threads leaves the new approval standing.
       jobLog(
-        summary.resolveError === undefined ? "info" : "warn",
+        (summary.minimizeError ?? summary.resolveError) === undefined
+          ? "info"
+          : "warn",
         "Codex review evaluated",
         summary
       );

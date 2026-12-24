@@ -8,6 +8,7 @@ import {
   ensureReview,
   listReviewDismissals,
   listStandingChangeRequests,
+  minimizeDismissedApprovals,
   minimizeDismissedReviews,
   minimizeOutdatedReviews,
 } from "./review.ts";
@@ -727,6 +728,71 @@ describe(minimizeDismissedReviews, () => {
 
     await expect(
       minimizeDismissedReviews(
+        createGitHubClient({ fetch: github.fetch }),
+        location
+      )
+    ).resolves.toBe(0);
+    expect(minimized(github.requests)).toStrictEqual([]);
+  });
+});
+
+describe(minimizeDismissedApprovals, () => {
+  const changeRequestMarker = "<!-- chachamaru:check -->";
+  const dismissed = { body: "Approved.", state: "DISMISSED" };
+
+  // The reviewer just submitted review 4.
+  const location = {
+    changeRequestMarker,
+    owner: "publira",
+    pullNumber: 7,
+    repo: "agents",
+    reviewId: 4,
+    reviewer: bot,
+  };
+
+  it("minimizes the reviewer's earlier dismissed approvals as outdated, once", async () => {
+    const { github } = reviewNodeStore(
+      [
+        dismissed,
+        { ...dismissed, body: "<!-- chachamaru:other -->\n\nApproved." },
+        { state: "APPROVED" },
+        { state: "APPROVED" },
+        dismissed,
+      ],
+      2
+    );
+
+    const octokit = createGitHubClient({ fetch: github.fetch });
+
+    await expect(minimizeDismissedApprovals(octokit, location)).resolves.toBe(
+      2
+    );
+    expect(minimized(github.requests)).toStrictEqual(["PRR_1", "PRR_2"]);
+    expect(github.requests.at(-1)?.body).toMatchObject({
+      query: expect.stringContaining("classifier: OUTDATED"),
+    });
+
+    await expect(minimizeDismissedApprovals(octokit, location)).resolves.toBe(
+      0
+    );
+    expect(minimized(github.requests)).toStrictEqual(["PRR_1", "PRR_2"]);
+  });
+
+  it.each([
+    ["another user", { author: { __typename: "User", login: "ykzts" } }],
+    ["a deleted account", { author: null }],
+    [
+      "the reviewer that requested changes",
+      { body: `${changeRequestMarker}\n\nFix it.` },
+    ],
+    ["the reviewer, already minimized", { isMinimized: true }],
+    ["the reviewer, still standing", { state: "APPROVED" }],
+    ["the reviewer, without an ID", { fullDatabaseId: null }],
+  ])("leaves a review by %s", async (_label, overrides) => {
+    const { github } = reviewNodeStore([{ ...dismissed, ...overrides }]);
+
+    await expect(
+      minimizeDismissedApprovals(
         createGitHubClient({ fetch: github.fetch }),
         location
       )
