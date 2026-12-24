@@ -2,6 +2,8 @@
 
 An [eve](https://eve.dev/) app deployed to Vercel that hosts the jobs that keep Publira's repositories maintained. Jobs that follow fixed rules run as plain code without a model, and the eve agent takes the work that needs judgment.
 
+The bot's home page, <https://chachamaru.publira.dev/>, introduces it to people who meet it on GitHub: what it does, in short, and what a repository can use directly. It links to the sections below for the details.
+
 ## Development
 
 Build the packages as the [repository README](../../README.md#development) describes, then start the bot locally from the repository root with `pnpm --filter @publira/chachamaru dev`. eve asks for a model connection the first time.
