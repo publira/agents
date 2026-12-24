@@ -1,0 +1,42 @@
+{
+  "$id": "https://chachamaru.publira.dev/schemas/review-size/v1.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "weights": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "coefficient": {
+            "type": "number",
+            "minimum": 0,
+            "description": "What each significant line of a matching file adds to the score. A line of a file that no entry matches adds 1."
+          },
+          "paths": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "description": "A path from the repository's root, so `pnpm-lock.yaml` matches only the one at the root. `*` matches any characters within a name and `?` a single one; `**` as a whole segment matches any number of directories, so `**/*.md` matches at the root and at every depth, and `e2e/**` everything under `e2e`. Every other character, a bracket included, stands for itself. No segment may be empty, `.`, or `..`, or hold `**` beside anything else."
+            },
+            "description": "The files that the coefficient applies to."
+          }
+        },
+        "required": [
+          "coefficient",
+          "paths"
+        ],
+        "additionalProperties": false
+      },
+      "description": "What the repository's files weigh. The first entry that matches a file gives its coefficient, so a specific kind of file goes above the kind that would otherwise take it. A file that no entry matches weighs 1, and one that `.gitattributes` marks as `linguist-generated` or `linguist-vendored` weighs 0 whatever the entries say."
+    }
+  },
+  "required": [
+    "weights"
+  ],
+  "additionalProperties": false,
+  "description": "What a repository's files weigh in the review size that Chachamaru scores, read from `.chachamaru/review-size.yml` on the default branch.",
+  "title": "Chachamaru review size"
+}

@@ -1,90 +1,129 @@
+import { parse } from "yaml";
+import { z } from "zod";
+
 /**
- * How much review the changes to the files that a pattern matches take,
- * per line. A pattern is written as in `.gitattributes`, from the
- * repository's root, except that it has no other wildcards than `*`, `**`,
- * and `?`.
+ * Where a repository declares what its files weigh. A repository without it
+ * is not scored.
  */
+export const REVIEW_SIZE_CONFIG_PATH = ".chachamaru/review-size.yml";
+
+/**
+ * Where {@link REVIEW_SIZE_CONFIG_JSON_SCHEMA} is served, from the bot's own
+ * deployment, and the schema's `$id`. `v1` is its major version, raised only
+ * for a change that makes a valid declaration invalid.
+ */
+export const REVIEW_SIZE_CONFIG_SCHEMA_URL =
+  "https://chachamaru.publira.dev/schemas/review-size/v1.json";
+
+// The descriptions become the JSON Schema's, which an editor shows on hover.
+// The refinement has no JSON Schema form, so the description states it.
+const pathPattern = z
+  .string()
+  .min(1)
+  .describe(
+    "A path from the repository's root, so `pnpm-lock.yaml` matches only the one at the root. `*` matches any characters within a name and `?` a single one; `**` as a whole segment matches any number of directories, so `**/*.md` matches at the root and at every depth, and `e2e/**` everything under `e2e`. Every other character, a bracket included, stands for itself. No segment may be empty, `.`, or `..`, or hold `**` beside anything else."
+  )
+  .refine(
+    (pattern) =>
+      pattern
+        .split("/")
+        .every(
+          (segment) =>
+            segment === "**" ||
+            (segment !== "" &&
+              segment !== "." &&
+              segment !== ".." &&
+              !segment.includes("**"))
+        ),
+    {
+      message:
+        "must be a path from the root, without a slash at either end, and with ** only as a whole segment",
+    }
+  );
+
+const reviewSizeConfig = z
+  .strictObject({
+    weights: z
+      .array(
+        z.strictObject({
+          coefficient: z
+            .number()
+            .min(0)
+            .describe(
+              "What each significant line of a matching file adds to the score. A line of a file that no entry matches adds 1."
+            ),
+          paths: z
+            .array(pathPattern)
+            .min(1)
+            .describe("The files that the coefficient applies to."),
+        })
+      )
+      .describe(
+        "What the repository's files weigh. The first entry that matches a file gives its coefficient, so a specific kind of file goes above the kind that would otherwise take it. A file that no entry matches weighs 1, and one that `.gitattributes` marks as `linguist-generated` or `linguist-vendored` weighs 0 whatever the entries say."
+      ),
+  })
+  .meta({
+    description: `What a repository's files weigh in the review size that Chachamaru scores, read from \`${REVIEW_SIZE_CONFIG_PATH}\` on the default branch.`,
+    title: "Chachamaru review size",
+  });
+
+const { $schema, ...jsonSchema } = z.toJSONSchema(reviewSizeConfig, {
+  io: "input",
+});
+
+/**
+ * {@link REVIEW_SIZE_CONFIG_PATH}'s JSON Schema, for editors and other
+ * validators. It cannot express the refinement of the path patterns, so
+ * {@link parseReviewSizeConfig} remains the authority.
+ */
+export const REVIEW_SIZE_CONFIG_JSON_SCHEMA: z.core.JSONSchema.JSONSchema = {
+  $id: REVIEW_SIZE_CONFIG_SCHEMA_URL,
+  $schema,
+  ...jsonSchema,
+};
+
+/** What a line of the files that any of the paths matches weighs. */
 export interface ReviewSizeWeight {
   coefficient: number;
-  patterns: readonly string[];
+  /** Paths from the repository's root, with `*`, `**`, and `?`. */
+  paths: readonly string[];
 }
 
-/**
- * What a repository's files weigh. The first match wins, so a specific kind
- * of file goes above the kind that would otherwise take it.
- */
+/** What a repository's files weigh. The first match wins. */
 export type ReviewSizeWeights = readonly ReviewSizeWeight[];
 
-const PUBLIRA_WEIGHTS: ReviewSizeWeights = [
-  {
-    // Lock files: written by a tool, read by nobody.
-    coefficient: 0,
-    patterns: [
-      "/pnpm-lock.yaml",
-      "/mobile/pubspec.lock",
-      "/skills-lock.json",
-      "/.devcontainer/devcontainer-lock.json",
-    ],
-  },
-  {
-    coefficient: 0.2,
-    patterns: [
-      "/locales/*.json",
-      // The vector sources of the committed images: what they are worth
-      // reading for is the picture, not the markup. `assets/images.json` says
-      // where an image is used, which is a decision, so it is not here.
-      "/assets/**/*.svg",
-      "**/fixtures/**",
-      "**/testdata/**",
-      "**/__snapshots__/**",
-      "**/*.snap",
-    ],
-  },
-  {
-    coefficient: 0.3,
-    patterns: ["**/*.md", "**/*.mdx", "**/*.txt", "/LICENSE"],
-  },
-  {
-    coefficient: 0.5,
-    patterns: [
-      "**/*_test.go",
-      "**/*.test.ts",
-      "**/*.test.tsx",
-      "**/*.spec.ts",
-      "**/*.spec.tsx",
-      "**/*_test.dart",
-      "/e2e/**",
-      "/mobile/test/**",
-      "/mobile/integration_test/**",
-    ],
-  },
-  {
-    coefficient: 0.7,
-    patterns: [
-      "**/*.yml",
-      "**/*.yaml",
-      "**/*.json",
-      "**/*.json5",
-      "**/*.toml",
-      "**/*.xml",
-      "**/*.properties",
-      "**/*.plist",
-      "**/*.xcconfig",
-    ],
-  },
-  // The formatter puts one attribute per line, so a component's props arrive
-  // as lines that are each cheaper to read than a line of logic.
-  { coefficient: 0.9, patterns: ["**/*.tsx"] },
-  {
-    coefficient: 1.5,
-    patterns: ["/proto/**", "/db/migrations/**", "/db/query/**"],
-  },
-];
+export interface ReviewSizeConfig {
+  weights: ReviewSizeWeights;
+}
 
-// By `owner/repo` in lower case, as GitHub ignores the case of both.
-const WEIGHTS_BY_REPOSITORY: ReadonlyMap<string, ReviewSizeWeights> = new Map([
-  ["publira/publira", PUBLIRA_WEIGHTS],
-]);
+export type ReviewSizeConfigParseResult =
+  | { result: "valid"; config: ReviewSizeConfig }
+  | { result: "invalid"; reason: string };
+
+/** Reads {@link REVIEW_SIZE_CONFIG_PATH}. */
+export const parseReviewSizeConfig = (
+  source: string
+): ReviewSizeConfigParseResult => {
+  let value: unknown;
+
+  try {
+    value = parse(source);
+  } catch (error) {
+    return {
+      reason: `${REVIEW_SIZE_CONFIG_PATH} is not YAML: ${error instanceof Error ? error.message : String(error)}`,
+      result: "invalid",
+    };
+  }
+
+  const parsed = reviewSizeConfig.safeParse(value);
+
+  return parsed.success
+    ? { config: parsed.data, result: "valid" }
+    : {
+        reason: `${REVIEW_SIZE_CONFIG_PATH}: ${z.prettifyError(parsed.error).replaceAll("\n", " ")}`,
+        result: "invalid",
+      };
+};
 
 /**
  * What a path that no pattern names weighs: an unfamiliar file is read line
@@ -93,32 +132,14 @@ const WEIGHTS_BY_REPOSITORY: ReadonlyMap<string, ReviewSizeWeights> = new Map([
 const DEFAULT_COEFFICIENT = 1;
 
 /**
- * The weights of a repository's files, or `undefined` for a repository
- * without its own, which is not scored by another's.
- */
-export const findReviewSizeWeights = ({
-  owner,
-  repo,
-}: {
-  owner: string;
-  repo: string;
-}): ReviewSizeWeights | undefined =>
-  WEIGHTS_BY_REPOSITORY.get(`${owner}/${repo}`.toLowerCase());
-
-/**
- * A `.gitattributes` pattern as a regular expression for a path from the
- * repository's root. One without a slash matches a name in any directory.
+ * A pattern from the repository's root as a regular expression for a path.
  * `path.matchesGlob` never lets `**` cross a directory whose name starts with
  * a dot, such as `.github`. Character classes and escapes are taken
  * literally.
  */
 const patternToRegExp = (pattern: string): RegExp => {
-  const anchored = pattern.includes("/")
-    ? pattern.replace(/^\//u, "")
-    : `**/${pattern}`;
-
-  const source = anchored.replaceAll(
-    /(?<=^|\/)\*\*\/|(?<=\/)\*\*$|\*+|[?.+^${}()|[\]\\]/gu,
+  const source = pattern.replaceAll(
+    /(?<=^|\/)\*\*\/|(?<=^|\/)\*\*$|\*+|[?.+^${}()|[\]\\]/gu,
     (token) => {
       if (token === "**/") {
         return "(?:[^/]+/)*";
@@ -138,6 +159,13 @@ const patternToRegExp = (pattern: string): RegExp => {
 
   return new RegExp(`^${source}$`, "u");
 };
+
+/**
+ * A `.gitattributes` pattern as one from the repository's root: one without a
+ * slash matches a name in any directory.
+ */
+const anchorAttributesPattern = (pattern: string): string =>
+  pattern.includes("/") ? pattern.replace(/^\//u, "") : `**/${pattern}`;
 
 type PathMatcher = (path: string) => boolean;
 
@@ -181,7 +209,12 @@ const createUnreviewedMatcher = (gitattributes: string): PathMatcher => {
 
     return states.every((state) => state === undefined)
       ? []
-      : [{ expression: patternToRegExp(pattern), states }];
+      : [
+          {
+            expression: patternToRegExp(anchorAttributesPattern(pattern)),
+            states,
+          },
+        ];
   });
 
   return (path) => {
@@ -391,8 +424,8 @@ export const scoreReviewSize = ({
 }: ReviewSizeInput): ReviewSize => {
   const isUnreviewed = createUnreviewedMatcher(gitattributes);
 
-  const matchers = weights.map(({ coefficient, patterns }) => ({
-    expressions: patterns.map(patternToRegExp),
+  const matchers = weights.map(({ coefficient, paths }) => ({
+    expressions: paths.map(patternToRegExp),
     coefficient,
   }));
 

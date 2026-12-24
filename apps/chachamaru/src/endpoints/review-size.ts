@@ -4,17 +4,21 @@ import {
 } from "@publira/github";
 import type { Octokit, RepositoryName } from "@publira/github";
 import {
-  findReviewSizeWeights,
   readReviewSizeDiff,
+  REVIEW_SIZE_CONFIG_PATH,
   scoreReviewSize,
 } from "@publira/maintenance-policies";
 
+import { readReviewSizeConfig } from "#jobs/review-size-config.ts";
+import type { ReviewSizeConfigReading } from "#jobs/review-size-config.ts";
 import {
   log as defaultLog,
   loggableFailure,
   withFields,
 } from "#runtime/log.ts";
 import type { Log } from "#runtime/log.ts";
+
+import { createRepositoryCache } from "./repository-cache.ts";
 
 /**
  * The largest diff the endpoint reads. Vercel refuses a request over 4.5 MB
@@ -23,9 +27,12 @@ import type { Log } from "#runtime/log.ts";
  */
 export const MAX_REVIEW_SIZE_DIFF_BYTES = 4_000_000;
 
-// The endpoint takes anyone's requests, and each read of `.gitattributes`
-// counts against the rate limit of the App that the jobs share.
-const GITATTRIBUTES_LIFETIME_MS = 60_000;
+// The endpoint takes anyone's requests, for any repository they name, and each
+// read counts against the rate limit of the App that the jobs share.
+const CACHE_LIFETIME_MS = 60_000;
+
+/** How many repositories the endpoint remembers at most. */
+export const REVIEW_SIZE_CACHE_LIMIT = 1000;
 
 const refuse = (status: number, error: string): Response =>
   Response.json({ error }, { status });
@@ -75,62 +82,59 @@ export interface ReviewSizeEndpointOptions {
  * repository its `repository` parameter names, with the score and the label
  * that the job labelling pull requests gives the same changes.
  *
- * It takes no credentials, since the weights are public and it changes
- * nothing. Diffs of private repositories and of security advisories reach
- * it, so no part of the body may be logged, a path in it included.
+ * It takes no credentials, since it only answers for a repository that
+ * declares its weights and changes nothing. A repository that does not exist,
+ * one the App cannot read, and one without a declaration get the same answer,
+ * so that nobody learns which private repositories exist. Diffs of private
+ * repositories and of security advisories reach it, so no part of the body may
+ * be logged, a path in it included, and neither may the name of a repository
+ * that is not known to have a declaration.
  */
 export const createReviewSizeEndpoint = ({
   getOctokit,
   log = defaultLog,
   now = Date.now,
 }: ReviewSizeEndpointOptions): ((request: Request) => Promise<Response>) => {
-  const cache = new Map<
-    string,
-    { content: Promise<string | undefined>; expiresAt: number }
-  >();
-
-  const readGitattributes = async (repository: RepositoryName) => {
-    const octokit = await getOctokit(repository);
-
-    return readOptionalRepositoryFile(octokit, {
-      ...repository,
-      path: ".gitattributes",
-    });
+  const cacheOptions = {
+    lifetime: CACHE_LIFETIME_MS,
+    limit: REVIEW_SIZE_CACHE_LIMIT,
+    now,
   };
 
-  const readCachedGitattributes = async (
-    key: string,
-    repository: RepositoryName
-  ) => {
-    const cached = cache.get(key);
+  const readConfig = createRepositoryCache({
+    ...cacheOptions,
+    async read(repository): Promise<ReviewSizeConfigReading> {
+      let octokit: Octokit;
 
-    if (cached !== undefined && cached.expiresAt > now()) {
-      return cached.content;
-    }
+      try {
+        octokit = await getOctokit(repository);
+      } catch (error) {
+        // The App is not installed on it, or it does not exist.
+        if (loggableFailure.safeParse(error).data?.status === 404) {
+          return { result: "missing" };
+        }
 
-    const content = readGitattributes(repository);
-    cache.set(key, { content, expiresAt: now() + GITATTRIBUTES_LIFETIME_MS });
+        throw error;
+      }
 
-    try {
-      return await content;
-    } catch (error) {
-      // Ask again next time rather than keep the failure.
-      cache.delete(key);
-      throw error;
-    }
-  };
+      return readReviewSizeConfig(octokit, repository);
+    },
+  });
+
+  const readGitattributes = createRepositoryCache({
+    ...cacheOptions,
+    read: async (repository) =>
+      readOptionalRepositoryFile(await getOctokit(repository), {
+        ...repository,
+        path: ".gitattributes",
+      }),
+  });
 
   return async (request) => {
     const repository = readRepository(request);
 
     if (repository === undefined) {
       return refuse(400, "Name the repository as ?repository=owner/name.");
-    }
-
-    const weights = findReviewSizeWeights(repository);
-
-    if (weights === undefined) {
-      return refuse(404, "The bot has no review size weights for it.");
     }
 
     const body = await readBody(request, MAX_REVIEW_SIZE_DIFF_BYTES);
@@ -142,27 +146,60 @@ export const createReviewSizeEndpoint = ({
       );
     }
 
-    // The caller spells the name, and its case is not GitHub's.
-    const key = `${repository.owner}/${repository.repo}`.toLowerCase();
-
-    const endpointLog = withFields(log, {
+    const requestLog = withFields(log, {
       bytes: body.byteLength,
       endpoint: "review-size",
-      repository: key,
     });
 
     const files = readReviewSizeDiff(body.toString("utf-8"));
 
     if (files === undefined) {
-      endpointLog("info", "Review size refused: the body is no diff");
+      requestLog("info", "Review size refused: the body is no diff");
 
       return refuse(400, "Send the output of git diff as the body.");
+    }
+
+    let reading: ReviewSizeConfigReading;
+
+    try {
+      reading = await readConfig(repository);
+    } catch (error) {
+      requestLog(
+        "error",
+        "Review size failed: the weights cannot be read",
+        loggableFailure.safeParse(error).data
+      );
+
+      return refuse(502, "The repository's weights cannot be read.");
+    }
+
+    if (reading.result === "missing") {
+      return refuse(
+        404,
+        `The bot finds no ${REVIEW_SIZE_CONFIG_PATH} on the default branch of such a repository.`
+      );
+    }
+
+    const endpointLog = withFields(requestLog, {
+      repository: `${repository.owner}/${repository.repo}`.toLowerCase(),
+    });
+
+    if (reading.result === "invalid") {
+      endpointLog("warn", "Review size refused: the weights are invalid", {
+        error: reading.reason,
+      });
+
+      // The reason can quote the file, which may be a private repository's.
+      return refuse(
+        422,
+        `The repository's ${REVIEW_SIZE_CONFIG_PATH} is invalid, so nothing is scored.`
+      );
     }
 
     let gitattributes: string | undefined;
 
     try {
-      gitattributes = await readCachedGitattributes(key, repository);
+      gitattributes = await readGitattributes(repository);
     } catch (error) {
       endpointLog(
         "error",
@@ -173,6 +210,7 @@ export const createReviewSizeEndpoint = ({
       return refuse(502, "The repository's .gitattributes cannot be read.");
     }
 
+    const { weights } = reading.config;
     const size = scoreReviewSize({ files, gitattributes, weights });
 
     endpointLog("info", "Review size scored", {

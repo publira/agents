@@ -1,6 +1,8 @@
 import {
   REGENERATION_CONFIG_JSON_SCHEMA,
   REGENERATION_CONFIG_SCHEMA_URL,
+  REVIEW_SIZE_CONFIG_JSON_SCHEMA,
+  REVIEW_SIZE_CONFIG_SCHEMA_URL,
 } from "@publira/maintenance-policies";
 import { defineChannel, GET } from "eve/channels";
 
@@ -8,6 +10,10 @@ const SCHEMAS = new Map([
   [
     new URL(REGENERATION_CONFIG_SCHEMA_URL).pathname,
     REGENERATION_CONFIG_JSON_SCHEMA,
+  ],
+  [
+    new URL(REVIEW_SIZE_CONFIG_SCHEMA_URL).pathname,
+    REVIEW_SIZE_CONFIG_JSON_SCHEMA,
   ],
 ]);
 

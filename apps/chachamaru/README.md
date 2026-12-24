@@ -16,7 +16,7 @@ The bot acts on repositories as a GitHub App, installed on the repositories it m
 - **Webhook URL**: `https://chachamaru.publira.dev/github/webhooks`, the production domain, with a random **webhook secret**. Use the custom domain, not a `*.vercel.app` one, which someone else could claim once the project gives it up. Install the App only once the production deployment has the credentials below; until then the route answers `503`. GitHub does not retry a failed delivery, and a delivery can be redelivered by hand only within three days.
 - **Repository permissions**:
   - Metadata: read. Required by every App. Also tells whether the reviewer of a precedent, the author of a reply that approves a [release age exemption](#release-age-exemptions), the author of a command to [approve](#approving-on-a-maintainers-command) or to [trim a description](#trimming-a-description-after-its-trailers), or who replied in one of [Codex's review threads](#resolving-codexs-answered-threads), can write to the repository, which is what makes them a maintainer: an author association reads `CONTRIBUTOR` to the App for a member whose organization membership is private.
-  - Contents: read and write. Reads files, and compares the commit a release is tagged on with the default branch's history, reads when a pull request's branch was last pushed, reads the `.gitattributes` that tells [generated files](#labelling-the-review-size) apart, creates the branches and commits of maintenance pull requests, commits the synced Dev Container lock files, the regenerated output, the lint fixes, and the release age exemptions a maintainer approved to Renovate pull requests, and merges the Renovate pull requests the bot auto-merges. Resolving [Codex's review threads](#resolving-codexs-answered-threads) may need write access here besides Pull requests; GitHub does not document it.
+  - Contents: read and write. Reads files, and compares the commit a release is tagged on with the default branch's history, reads when a pull request's branch was last pushed, reads the `.chachamaru/review-size.yml` and the `.gitattributes` that decide a [review size](#labelling-the-review-size), creates the branches and commits of maintenance pull requests, commits the synced Dev Container lock files, the regenerated output, the lint fixes, and the release age exemptions a maintainer approved to Renovate pull requests, and merges the Renovate pull requests the bot auto-merges. Resolving [Codex's review threads](#resolving-codexs-answered-threads) may need write access here besides Pull requests; GitHub does not document it.
   - Pull requests: read and write. Opens pull requests, submits reviews, resolves [Codex's answered review threads](#resolving-codexs-answered-threads), minimizes the bot's outdated or resolved ones, and updates or dismisses its change requests, enables auto-merge or queues a pull request, adds or removes the `ai-assisted` label, adds a [`size/*` label](#labelling-the-review-size), [trims a description](#trimming-a-description-after-its-trailers) on a maintainer's command, comments on a Renovate pull request whose lint findings a model could not fix, and asks on one whether to exempt versions from `minimumReleaseAge`, recording a maintainer's approval in that comment.
   - Issues: read and write. Reads an issue's parent and sub-issues, closes an issue whose sub-issues are all closed, and comments on it, and moves an issue to In progress once one of its sub-issues is started. Reads the issues labelled `waiting-for-release` and when the label was applied, takes it off those whose prerequisite a release carries, and comments on them. Gives an issue the type, field values, labels, and milestone it [lacks](#issue-metadata), and reads the issues related to it.
   - Checks: read, and Commit statuses: read. Tell whether a pull request's CI passed.
@@ -83,7 +83,7 @@ The bot writes one JSON object per line to the Vercel project's runtime logs, wi
 - `trim-after-trailers`: the `status` (`trimmed`, `would-trim` in a dry run, or `skipped`), the `headSha` it read, the `reason` it skipped the command, how many characters it cut off (`removedLength`), and the comment (`requestComment`) and its author (`requestAuthor`). No line holds any of the description, and a comment that is not the command gets no line. `modelInvoked` is always `false`.
 - `update-agent-skills`: the `status`, the default branch's commit the update ran on (`baseSha`), the `skills` it added, updated, or removed, the `paths` it commits and the `ignoredPaths` it leaves out, whether it committed (`committed`), and the `pullRequest` with `pullRequestCreated`. When the sandbox could not clone the repository or update its skills, the `step`, the `exitCode`, and the end of the command's `output`. `modelInvoked` is always `false`.
 
-The [review size endpoint](#scoring-a-diff-before-opening-its-pull-request) is no job. Its lines name the `endpoint` (`review-size`), the `repository`, and the size of the body in `bytes`, with the `score` and the `label`, or the `error` and its `status` when GitHub did not return `.gitattributes`. A request refused before its body is read in full gets no line.
+The [review size endpoint](#scoring-a-diff-before-opening-its-pull-request) is no job. Its lines name the `endpoint` (`review-size`), the `repository`, and the size of the body in `bytes`, with the `score` and the `label`, or the `error`: with its `status` when GitHub did not return a file, or the reason that `.chachamaru/review-size.yml` is invalid. A line names no `repository` until the bot has read that file there, because the caller can put anything in its place. A request that names no repository with the file, or whose body is over the limit, gets no line.
 
 ### Issue metadata
 
@@ -282,20 +282,31 @@ The bot gives a pull request the `ai-assisted` label when any of its commits car
 
 ### Labelling the review size
 
-A diff's line count says little about how much review a pull request needs: a lock file refresh and a rewrite of the session handling can have as many lines. The bot gives a pull request one label from `size/xs` to `size/xl` for its expected review load, so that a reviewer can sort the queue by it. The label gates nothing. The bot scores only the repositories it has weights for, which is publira/publira for now; add another's to `packages/maintenance-policies/src/review-size.ts`.
+A diff's line count says little about how much review a pull request needs: a lock file refresh and a rewrite of the session handling can have as many lines. The bot gives a pull request one label from `size/xs` to `size/xl` for its expected review load, so that a reviewer can sort the queue by it. The label gates nothing.
 
-The score is the sum over the changed files of the file's coefficient times its significant lines. Added and removed lines both count, except blank ones, ones with nothing but delimiters, such as `});`, and ones with nothing but a JSX tag without attributes. The first row that matches a file gives its coefficient in publira/publira:
+The bot labels the pull requests of a repository that declares what its files weigh in `.chachamaru/review-size.yml` on the default branch, and leaves every other repository alone. To turn the label on, a repository adds the file and defines the five labels below. For example:
 
-| Files | Coefficient |
-| --- | --- |
-| Generated and vendored ones (`linguist-generated` and `linguist-vendored` in the root `.gitattributes` of the default branch), and lock files | 0 |
-| Fixtures, test data, snapshots, `locales/*.json`, and `assets/**/*.svg` | 0.2 |
-| Markdown and text | 0.3 |
-| Tests, including `e2e/`, `mobile/test/`, and `mobile/integration_test/` | 0.5 |
-| Workflows and configuration: YAML, JSON, TOML, XML, and the mobile platforms' property files | 0.7 |
-| React components (`*.tsx`) | 0.9 |
-| Contracts: `proto/`, `db/migrations/`, and `db/query/` | 1.5 |
-| Every other file | 1 |
+```yaml
+# yaml-language-server: $schema=https://chachamaru.publira.dev/schemas/review-size/v1.json
+# The first entry that matches a file gives its coefficient; any other file weighs 1.
+weights:
+  # Lock files: written by a tool, read by nobody.
+  - coefficient: 0
+    paths: [pnpm-lock.yaml, mobile/pubspec.lock]
+  - coefficient: 0.3
+    paths: ["**/*.md"]
+  - coefficient: 0.5
+    paths: ["**/*_test.go", "e2e/**"]
+  # Contracts.
+  - coefficient: 1.5
+    paths: ["proto/**", "db/migrations/**"]
+```
+
+- `weights`: the entries, in order. The first one that matches a file decides, so put a specific kind of file above the kind that would otherwise take it. With an empty list, every file weighs 1.
+- `coefficient`: what each significant line of a matching file adds to the score, 0 or more.
+- `paths`: paths from the repository's root, as in [`.chachamaru/regenerate.yml`](#generated-output) and unlike in `.gitattributes`: `pnpm-lock.yaml` matches only the one at the root, and `**/pnpm-lock.yaml` the ones in every directory, the root included. `*` matches any characters within a name, `?` a single one, and `**`, as a whole segment only, any number of directories. Every other character stands for itself, so `app/[locale]/**` needs no escape. A path has no slash at either end; a directory ends in `/**`. YAML needs quotes around a path that starts with `*`.
+
+The score is the sum over the changed files of the file's coefficient times its significant lines. Added and removed lines both count, except blank ones, ones with nothing but delimiters, such as `});`, and ones with nothing but a JSX tag without attributes. The files that the root `.gitattributes` of the default branch marks as `linguist-generated` or `linguist-vendored` weigh 0, whatever the declaration says. Only the coefficients are the repository's to choose: the formula and the scores the labels stand for are the same in every repository, so that a label means the same too.
 
 | Label     | Score      |
 | --------- | ---------- |
@@ -305,11 +316,13 @@ The score is the sum over the changed files of the file's coefficient times its 
 | `size/l`  | up to 1600 |
 | `size/xl` | above 1600 |
 
+A pull request that changes the declaration or `.gitattributes` is scored by the default branch's, so it cannot change its own score. An invalid declaration is never scored with a fallback: the bot adds no label and logs the reason. The JSON Schema that the `yaml-language-server` comment names completes and validates the file in an editor. It cannot express the rules for `paths`, which its descriptions state, so the bot's parser stays the authority. `v1` is its major version, raised only for a change that makes a valid declaration invalid.
+
 The bot evaluates a pull request when it is opened or marked ready for review, and leaves a draft alone until then. A push does not change the label, which is a snapshot of the moment the review was asked for. A `size/*` label the pull request already carries stays, because the author's judgment counts for more than the score. `gh pr create --label` adds its label a moment after it opened the pull request, so the bot waits 30 seconds and reads the labels again before it adds one. It adds the label only in a repository that defines it and has not archived it. For a file whose patch GitHub leaves out, such as an oversized one, it counts every added and deleted line, and it leaves alone a pull request with more files than GitHub lists, 3,000.
 
 #### Scoring a diff before opening its pull request
 
-`POST /review-size` answers the score, the label, and what each file adds, for the diff in the request's body and the repository in the `repository` parameter. The job and the endpoint use the same function, so they agree on the same changes:
+`POST /review-size` answers the score, the label, and what each file adds, for the diff in the request's body and the repository in the `repository` parameter, which needs the same `.chachamaru/review-size.yml`. The job and the endpoint use the same function, so they agree on the same changes:
 
 ```sh
 git diff origin/main...HEAD | curl -fsS --data-binary @- "https://chachamaru.publira.dev/review-size?repository=publira/publira"
@@ -335,13 +348,16 @@ It refuses a request with a JSON `error`, which `curl` prints with `--fail-with-
 | Status | Reason |
 | --- | --- |
 | `400` | The repository is missing or malformed, or the body is not the output of `git diff`, such as a colored one. |
-| `404` | The bot has no weights for the repository. |
+| `404` | The repository has no `.chachamaru/review-size.yml` on its default branch, does not exist, or does not have the App installed. The answer does not tell which. |
 | `413` | The diff is over 4 MB. A Vercel Function takes at most 4.5 MB. |
-| `502` | GitHub did not return the repository's `.gitattributes`. |
+| `422` | The repository's `.chachamaru/review-size.yml` is invalid. The bot's log has the reason, which can quote the file. |
+| `502` | GitHub did not return `.chachamaru/review-size.yml` or `.gitattributes`. |
 
 A diff that large is mostly lock files or generated output, which score 0, so leave them out and the score stays the same: `git diff origin/main...HEAD -- . ':(exclude)pnpm-lock.yaml'`. The job has no such limit.
 
-The endpoint asks for no credentials, because the weights are public and it changes nothing. It keeps `.gitattributes` for a minute, so that its requests do not use up the App's rate limit. Limit the requests themselves in the Vercel project's Firewall, before you deploy the endpoint or announce it: add a rate limit rule for the path `/review-size`, counted by IP address. No setting in this repository creates that rule. The endpoint logs no part of a diff, not even a path in it.
+The endpoint asks for no credentials, because it changes nothing and answers only for a repository that has the file. A private repository that adds the file therefore lets anyone who names it learn that it exists and what a path weighs there.
+
+For a minute, the endpoint keeps what it read, and that a repository has no declaration, for up to 1,000 repositories, so that repeated requests do not use up the App's rate limit. A name it has not seen in that minute still costs a request to GitHub. Limit the requests themselves in the Vercel project's Firewall, before you deploy the endpoint or announce it: add a rate limit rule for the path `/review-size`, counted by IP address. No setting in this repository creates that rule. The endpoint logs no part of a diff, not even a path in it.
 
 ### Reviewing agent disclosures
 
