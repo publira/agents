@@ -19,8 +19,9 @@ const link = (url: string, text: string): string =>
 const section = (anchor: string, text: string): string =>
   link(`${README_URL}#${anchor}`, text);
 
-// A tea bowl with two wisps of steam, in the paper and ink of Publira's mark.
-const MARK = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#1f1d1a"/><g fill="#f5f5f2"><path d="M6 15h20c0 5-2.6 8.4-6 9.6V27h-8v-2.4C8.6 23.4 6 20 6 15z"/></g><g fill="none" stroke="#f5f5f2" stroke-width="2" stroke-linecap="round"><path d="M13 11.5c-1.6-1.8 1.6-3.2 0-5M19 11.5c-1.6-1.8 1.6-3.2 0-5"/></g></svg>`;
+// The `teahouse` icon of Maki 8.2.0 (https://github.com/mapbox/maki), which is
+// in the public domain under CC0 1.0, on a tile in the colors of Publira's mark.
+const MARK = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#1f1d1a"/><path transform="translate(4 4.8) scale(1.6)" fill="#f5f5f2" d="M8.00002 5C8.00002 5 10 4.9 10 3.4 10 2.46598 9.17751 2.20864 8.47606 1.98917 7.95458 1.82601 7.5 1.68378 7.5 1.3 7.5.386843 8 0 8 0 8 0 7 .531581 7 1.5 7 2.21063 7.54045 2.46176 8.05947 2.70292 8.53888 2.92568 9 3.13994 9 3.7 9 4.7 8.00002 5 8.00002 5ZM11.8372 6.67447C11.3755 8.62063 10.7854 11.1073 9 12V14H6V12C4.21455 11.1073 3.62454 8.62063 3.16276 6.67447 3.10728 6.44061 3.05364 6.21455 3 6H12C11.9464 6.21453 11.8927 6.44063 11.8372 6.67447ZM6.99998 4C6.99998 5 5.49998 5 5.49998 5 5.49998 5 6.29295 4.9 6.29295 4.3 6.29295 4.02526 6.01604 3.85489 5.71852 3.67184 5.37315 3.45935 5 3.22977 5 2.8 5 1.9661 5.99998 1.5 5.99998 1.5 5.99998 1.5 5.49998 1.77344 5.49998 2.5 5.49998 2.88823 5.85322 3.04095 6.21687 3.19818 6.60257 3.36494 6.99998 3.53675 6.99998 4Z"/></svg>`;
 
 // The light colors are the roles of the same names in Publira's design tokens
 // (https://github.com/publira/design-tokens), which define no dark ones yet.
