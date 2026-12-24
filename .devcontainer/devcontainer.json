@@ -19,7 +19,7 @@
       "version": "29.3.1"
     }
   },
-  "image": "ghcr.io/publira/base-images/publira-dev:2026.12.24@sha256:7c2b85355e33479baa033865850c38c4b8dc0babc3b192fbd92b65174b5f4335",
+  "image": "ghcr.io/publira/base-images/publira-dev:2026.12.24@sha256:a334851f0dd8d9d48ee0ed841851b5506317f52287fe3beeb206f6089e966b99",
   "mounts": [
     "source=publira-agents-claude-${devcontainerId},target=/home/vscode/.claude,type=volume",
     "source=publira-agents-codex-${devcontainerId},target=/home/vscode/.codex,type=volume",
