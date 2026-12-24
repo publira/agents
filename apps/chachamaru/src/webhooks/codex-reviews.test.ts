@@ -112,6 +112,32 @@ describe(createCodexReviewHandlers, () => {
     expect(log).not.toHaveBeenCalled();
   });
 
+  it("warns when Codex's threads could not be resolved", async () => {
+    const { context, handlers, log } = setup({
+      approve: vi.fn<typeof approveOnCodexReview>(() =>
+        Promise.resolve({
+          headSha: "head",
+          review: { created: true, id: 100 },
+          status: "approved",
+          summaryId: 60,
+          threads: { failure: { error: "Forbidden", status: 403 } },
+        })
+      ),
+    });
+
+    await handlers.issue_comment(delivery(), context);
+
+    expect(log).toHaveBeenCalledWith(
+      "warn",
+      "Codex review evaluated",
+      expect.objectContaining({
+        resolveError: "Forbidden",
+        resolveErrorStatus: 403,
+        status: "approved",
+      })
+    );
+  });
+
   it("warns when the approval stands but the dismissed ones stay expanded", async () => {
     const { context, handlers, log } = setup({
       approve: vi.fn<typeof approveOnCodexReview>(() =>

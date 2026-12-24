@@ -51,6 +51,16 @@ export {
 } from "./codex-review.ts";
 
 export type {
+  CodexReviewThread,
+  CodexThreadContext,
+} from "./codex-review-threads.ts";
+
+export {
+  findAnsweredCodexThreads,
+  listCodexThreadRepliers,
+} from "./codex-review-threads.ts";
+
+export type {
   FeatureBump,
   FeatureBumpsVerdict,
   FeatureReference,

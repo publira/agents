@@ -105,6 +105,8 @@ Its approval may be dismissed for reasons that do not concern the bot's others, 
 
 A dismissed review does not tell whether it approved, so `isDismissedApproval` and `minimizeDismissedApprovals` from `@publira/github` take every dismissed review of the bot for an approval that does not start with the marker of its requests for changes. A job that starts to submit another kind of review has to be told apart there too. Do not minimize with `minimizeOutdatedReviews` here: it also hides the approvals that still stand on other grounds.
 
+Only the run that submitted the approval, once it stands after the final check, resolves Codex's answered threads (`src/jobs/resolve-answered-codex-threads.ts`). `findAnsweredCodexThreads` in `@publira/maintenance-policies` decides which, without judging a reply. A failure there must never fail the job, whose approval stands without it.
+
 The job runs on Codex's comment, and at the end of the handler of the agent disclosures, not in a handler of its own for the same event: handlers of one event run at the same time, and the bot's request for changes has to be dismissed first.
 
 ### Issue metadata

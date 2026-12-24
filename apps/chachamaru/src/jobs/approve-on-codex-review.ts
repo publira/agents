@@ -27,6 +27,8 @@ import type {
   OwnReview,
   PullRequestState,
 } from "./own-approval.ts";
+import { resolveAnsweredCodexThreads } from "./resolve-answered-codex-threads.ts";
+import type { AnsweredCodexThreads } from "./resolve-answered-codex-threads.ts";
 
 const MARKER_START = "<!-- chachamaru:codex-review-approval ";
 
@@ -62,6 +64,8 @@ export type ApproveOnCodexReviewResult = {
       status: "would-approve";
       /** Codex's comment that the approval relies on. */
       summaryId: number;
+      /** Codex's answered threads it would resolve. */
+      threads: AnsweredCodexThreads;
     }
   | {
       status: "approved";
@@ -70,6 +74,11 @@ export type ApproveOnCodexReviewResult = {
       /** Set once this run submitted the approval, if it still stands. */
       outdatedReviews?: OutdatedApprovals;
       summaryId: number;
+      /**
+       * Codex's answered threads it resolved, left to the run that submitted
+       * the approval.
+       */
+      threads?: AnsweredCodexThreads;
     }
   | {
       /** What it relied on changed meanwhile, so the approval is dismissed. */
@@ -81,7 +90,7 @@ export type ApproveOnCodexReviewResult = {
 );
 
 export interface ApproveOnCodexReviewOptions extends OwnApprovalOptions {
-  /** Decides without submitting or dismissing a review. */
+  /** Decides without submitting or dismissing a review, or resolving a thread. */
   dryRun?: boolean;
 }
 
@@ -260,9 +269,11 @@ const reviewBody = (marker: string, headSha: string, summaryUrl: string) =>
  * for a run that failed before it could.
  *
  * Everything is read again right before the approval is submitted, and after
- * it, to dismiss it when what it relied on changed meanwhile. Once an approval
- * it submitted still stands then, it minimizes the bot's dismissed approvals
- * before it as outdated; a failure to do so leaves the approval standing.
+ * it, to dismiss it when what it relied on changed meanwhile. Only once the
+ * approval stands after that does the run that submitted it resolve Codex's
+ * answered review threads, which would otherwise keep blocking the merge, and
+ * then minimize the bot's dismissed approvals before it as outdated. A failure
+ * of either leaves the approval standing.
  */
 export const approveOnCodexReview = async (
   options: ApproveOnCodexReviewOptions
@@ -291,7 +302,15 @@ export const approveOnCodexReview = async (
   const { summary } = decision;
 
   if (options.dryRun === true) {
-    return { ...read, status: "would-approve", summaryId: summary.id };
+    return {
+      ...read,
+      status: "would-approve",
+      summaryId: summary.id,
+      threads: await resolveAnsweredCodexThreads({
+        ...options,
+        author: state.pullRequest.author,
+      }),
+    };
   }
 
   const marker = codexReviewApprovalMarker(
@@ -348,6 +367,13 @@ export const approveOnCodexReview = async (
     };
   }
 
+  const threads = review.created
+    ? await resolveAnsweredCodexThreads({
+        ...options,
+        author: after.state.pullRequest.author,
+      })
+    : undefined;
+
   const outdatedReviews = await minimizeOutdatedApprovals(
     options,
     after.state,
@@ -358,6 +384,7 @@ export const approveOnCodexReview = async (
     ...result,
     ...(outdatedReviews !== undefined && { outdatedReviews }),
     status: "approved",
+    ...(threads !== undefined && { threads }),
   };
 };
 
@@ -373,7 +400,10 @@ export const summarizeApproveOnCodexReviewResult = (
     review = { created: false, id: result.reviewId };
   }
 
+  const threads = "threads" in result ? result.threads : undefined;
+
   return {
+    answeredThreads: threads?.answered,
     codexSummary: "summaryId" in result ? result.summaryId : undefined,
     headSha: result.headSha,
     ...summarizeOutdatedApprovals(
@@ -381,6 +411,9 @@ export const summarizeApproveOnCodexReviewResult = (
     ),
     modelInvoked: false,
     reason: "reason" in result ? result.reason : undefined,
+    resolveError: threads?.failure?.error,
+    resolveErrorStatus: threads?.failure?.status,
+    resolvedThreads: threads?.resolved,
     review: review?.id,
     reviewCreated: review?.created,
     status: result.status,

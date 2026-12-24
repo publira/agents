@@ -280,6 +280,32 @@ describe(createAgentAssistedPullRequestHandlers, () => {
     );
   });
 
+  it("warns when Codex's threads could not be resolved", async () => {
+    const { context, handlers } = setup({
+      approve: vi.fn<typeof approveOnCodexReview>(() =>
+        Promise.resolve({
+          headSha: "head",
+          review: { created: true, id: 100 },
+          status: "approved",
+          summaryId: 60,
+          threads: { failure: { error: "Forbidden", status: 403 } },
+        })
+      ),
+    });
+
+    await handlers.pull_request(delivery("reopened"), context);
+
+    expect(context.log).toHaveBeenCalledWith(
+      "warn",
+      "Codex review evaluated",
+      expect.objectContaining({
+        resolveError: "Forbidden",
+        resolveErrorStatus: 403,
+        status: "approved",
+      })
+    );
+  });
+
   it("logs a failed read for every job", async () => {
     const { context, handlers, read } = setup({
       read: vi.fn<typeof readAgentAssistedPullRequest>(forbidden),
