@@ -103,6 +103,8 @@ The job that approves on Codex's code review (`src/jobs/approve-on-codex-review.
 
 Its approval may be dismissed for reasons that do not concern the bot's others, so no other approval may be left out because this one stands, and the job dismisses only the reviews that start with its own marker. It tells its own dismissals, after which the head can be approved again, from everyone else's, which last, by the pull request's events.
 
+Only the run that submitted the approval, once it stands after the final check, resolves Codex's answered threads (`src/jobs/resolve-answered-codex-threads.ts`). `findAnsweredCodexThreads` in `@publira/maintenance-policies` decides which, without judging a reply. A failure there must never fail the job, whose approval stands without it.
+
 The job runs on Codex's comment, and at the end of the handler of the agent disclosures, not in a handler of its own for the same event: handlers of one event run at the same time, and the bot's request for changes has to be dismissed first.
 
 ### Issue metadata

@@ -89,10 +89,12 @@ export const createCodexReviewHandlers = ({
         dryRun,
       });
 
+      const summary = summarizeApproveOnCodexReviewResult(result);
+      // A failure to resolve Codex's threads leaves the approval standing.
       jobLog(
-        "info",
+        summary.resolveError === undefined ? "info" : "warn",
         "Codex review evaluated",
-        summarizeApproveOnCodexReviewResult(result)
+        summary
       );
     } catch (error) {
       jobLog("error", "Codex review evaluation failed", {
