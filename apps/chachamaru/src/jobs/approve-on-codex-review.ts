@@ -23,6 +23,8 @@ import type {
   OwnReview,
   PullRequestState,
 } from "./own-approval.ts";
+import { resolveAnsweredCodexThreads } from "./resolve-answered-codex-threads.ts";
+import type { AnsweredCodexThreads } from "./resolve-answered-codex-threads.ts";
 import { AGENT_DISCLOSURES_MARKER } from "./review-agent-disclosures.ts";
 
 const MARKER_START = "<!-- chachamaru:codex-review-approval ";
@@ -59,12 +61,19 @@ export type ApproveOnCodexReviewResult = {
       status: "would-approve";
       /** Codex's comment that the approval relies on. */
       summaryId: number;
+      /** Codex's answered threads it would resolve. */
+      threads: AnsweredCodexThreads;
     }
   | {
       status: "approved";
       /** `created` is `false` when a concurrent run submitted it. */
       review: { id: number; created: boolean };
       summaryId: number;
+      /**
+       * Codex's answered threads it resolved, left to the run that submitted
+       * the approval.
+       */
+      threads?: AnsweredCodexThreads;
     }
   | {
       /** What it relied on changed meanwhile, so the approval is dismissed. */
@@ -76,7 +85,7 @@ export type ApproveOnCodexReviewResult = {
 );
 
 export interface ApproveOnCodexReviewOptions extends OwnApprovalOptions {
-  /** Decides without submitting or dismissing a review. */
+  /** Decides without submitting or dismissing a review, or resolving a thread. */
   dryRun?: boolean;
 }
 
@@ -258,7 +267,9 @@ const reviewBody = (marker: string, headSha: string, summaryUrl: string) =>
  * for a run that failed before it could.
  *
  * Everything is read again right before the approval is submitted, and after
- * it, to dismiss it when what it relied on changed meanwhile.
+ * it, to dismiss it when what it relied on changed meanwhile. Only once the
+ * approval stands after that does the run that submitted it resolve Codex's
+ * answered review threads, which would otherwise keep blocking the merge.
  */
 export const approveOnCodexReview = async (
   options: ApproveOnCodexReviewOptions
@@ -287,7 +298,15 @@ export const approveOnCodexReview = async (
   const { summary } = decision;
 
   if (options.dryRun === true) {
-    return { ...read, status: "would-approve", summaryId: summary.id };
+    return {
+      ...read,
+      status: "would-approve",
+      summaryId: summary.id,
+      threads: await resolveAnsweredCodexThreads({
+        ...options,
+        author: state.pullRequest.author,
+      }),
+    };
   }
 
   const marker = codexReviewApprovalMarker(
@@ -336,13 +355,24 @@ export const approveOnCodexReview = async (
       id === review.id && reviewState === "APPROVED"
   );
 
-  return stands
-    ? { ...result, status: "approved" }
-    : {
-        ...result,
-        reason: after.withdrawn?.reason ?? "it was dismissed meanwhile",
-        status: "withdrawn",
-      };
+  if (!stands) {
+    return {
+      ...result,
+      reason: after.withdrawn?.reason ?? "it was dismissed meanwhile",
+      status: "withdrawn",
+    };
+  }
+
+  return {
+    ...result,
+    status: "approved",
+    ...(review.created && {
+      threads: await resolveAnsweredCodexThreads({
+        ...options,
+        author: after.state.pullRequest.author,
+      }),
+    }),
+  };
 };
 
 /** The fields of a result to log. */
@@ -357,11 +387,17 @@ export const summarizeApproveOnCodexReviewResult = (
     review = { created: false, id: result.reviewId };
   }
 
+  const threads = "threads" in result ? result.threads : undefined;
+
   return {
+    answeredThreads: threads?.answered,
     codexSummary: "summaryId" in result ? result.summaryId : undefined,
     headSha: result.headSha,
     modelInvoked: false,
     reason: "reason" in result ? result.reason : undefined,
+    resolveError: threads?.failure?.error,
+    resolveErrorStatus: threads?.failure?.status,
+    resolvedThreads: threads?.resolved,
     review: review?.id,
     reviewCreated: review?.created,
     status: result.status,

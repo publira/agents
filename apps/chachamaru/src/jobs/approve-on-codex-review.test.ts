@@ -13,7 +13,7 @@ import {
   HEAD,
   NEW_HEAD,
 } from "./fake-reviewed-pull-request.ts";
-import type { FakeReview } from "./fake-reviewed-pull-request.ts";
+import type { FakeReview, FakeThread } from "./fake-reviewed-pull-request.ts";
 import { AGENT_DISCLOSURES_MARKER } from "./review-agent-disclosures.ts";
 
 const DISCLOSURE = "Assisted-by: Claude Code";
@@ -117,6 +117,7 @@ describe(approveOnCodexReview, () => {
       review: { created: true, id: 100 },
       status: "approved",
       summaryId: 60,
+      threads: { answered: [], resolved: 0 },
     });
     expect(github.reviews).toStrictEqual([
       {
@@ -489,6 +490,7 @@ describe(approveOnCodexReview, () => {
       headSha: HEAD,
       status: "would-approve",
       summaryId: 60,
+      threads: { answered: [] },
     });
 
     const withdrawing = fakePullRequest([{ body: own }]);
@@ -502,6 +504,149 @@ describe(approveOnCodexReview, () => {
   });
 });
 
+const person = (login: string) => ({ __typename: "User", login });
+const YKZTS = person("ykzts");
+
+const fakeThreads = (threads: Record<string, FakeThread["authors"]>) => {
+  const github = fakePullRequest();
+  github.threads.push(
+    ...Object.entries(threads).map(([id, authors]) => ({
+      isResolved: false,
+      authors,
+      id,
+    }))
+  );
+
+  return {
+    ...github,
+    resolved: () =>
+      github.threads.flatMap(({ id, isResolved }) => (isResolved ? id : [])),
+  };
+};
+
+const url = (id: string) => expect.stringMatching(new RegExp(`#${id}$`, "u"));
+
+describe("Codex's answered review threads", () => {
+  it("resolves those the author or a maintainer replied to, and no others", async () => {
+    const github = fakeThreads({
+      answered: [CODEX, YKZTS],
+      "answered-by-codex": [CODEX, YKZTS, CODEX],
+      "answered-by-maintainer": [CODEX, person("yykamei")],
+      "answered-by-outsider": [CODEX, person("outsider")],
+      "answered-by-unknown": [CODEX, person("unknown")],
+      "by-maintainer": [person("yykamei"), YKZTS],
+      unanswered: [CODEX],
+    });
+
+    github.permissions.set("yykamei", "write").set("outsider", "read");
+
+    await expect(github.run()).resolves.toMatchObject({
+      status: "approved",
+      threads: {
+        answered: [url("answered"), url("answered-by-maintainer")],
+        resolved: 2,
+      },
+    });
+    expect(github.resolved()).toStrictEqual([
+      "answered",
+      "answered-by-maintainer",
+    ]);
+  });
+
+  it.each<[string, (github: FakePullRequest) => void]>([
+    ["skips the approval", ({ report }) => report(FINDINGS)],
+    [
+      "approved the head before",
+      ({ reviews }) =>
+        reviews.push({
+          body: own,
+          commit_id: HEAD,
+          id: 1,
+          state: "APPROVED",
+          user: { login: BOT },
+        }),
+    ],
+    [
+      "takes the approval back",
+      (github) =>
+        github.after.set("POST /reviews/100/events", () => push(github)),
+    ],
+  ])("resolves nothing when it %s", async (_label, change) => {
+    const github = fakeThreads({ answered: [CODEX, YKZTS] });
+    change(github);
+
+    const result = await github.run();
+
+    expect(result.status).not.toBe("approved");
+    expect(result).not.toHaveProperty("threads");
+    expect(github.resolved()).toStrictEqual([]);
+  });
+
+  it("keeps the approval when GitHub refuses to resolve one, and tries again on the next", async () => {
+    const github = fakeThreads({
+      first: [CODEX, YKZTS],
+      second: [CODEX, YKZTS],
+    });
+
+    github.unresolvable.add("second");
+
+    const result = await github.run();
+
+    expect(result).toMatchObject({
+      status: "approved",
+      threads: {
+        answered: [url("first"), url("second")],
+        failure: {
+          error: expect.stringContaining(
+            "Resource not accessible by integration"
+          ),
+        },
+        resolved: 1,
+      },
+    });
+    expect(github.states()).toStrictEqual(["APPROVED"]);
+    expect(github.resolved()).toStrictEqual(["first"]);
+
+    github.unresolvable.clear();
+    push(github);
+    github.report({ commit_sha: NEW_HEAD });
+
+    await expect(github.run()).resolves.toMatchObject({
+      status: "approved",
+      threads: { answered: [url("second")], resolved: 1 },
+    });
+    expect(github.resolved()).toStrictEqual(["first", "second"]);
+  });
+
+  it("keeps the approval when a replier's permission cannot be read", async () => {
+    const github = fakeThreads({ answered: [CODEX, YKZTS] });
+    github.pull.author = "someone";
+    github.access.status = 500;
+
+    await expect(github.run()).resolves.toMatchObject({
+      status: "approved",
+      threads: { failure: { status: 500 } },
+    });
+    expect(github.states()).toStrictEqual(["APPROVED"]);
+    expect(github.resolved()).toStrictEqual([]);
+  });
+
+  it("only names them in a dry run", async () => {
+    const github = fakeThreads({
+      answered: [CODEX, YKZTS],
+      unanswered: [CODEX],
+    });
+
+    await expect(github.run({ dryRun: true })).resolves.toStrictEqual({
+      headSha: HEAD,
+      status: "would-approve",
+      summaryId: 60,
+      threads: { answered: [url("answered")] },
+    });
+    expect(github.resolved()).toStrictEqual([]);
+  });
+});
+
 describe(summarizeApproveOnCodexReviewResult, () => {
   it("names the head, the decision, the summary, and the reviews", () => {
     expect(
@@ -510,13 +655,22 @@ describe(summarizeApproveOnCodexReviewResult, () => {
         review: { created: true, id: 100 },
         status: "approved",
         summaryId: 60,
+        threads: {
+          answered: ["https://github.com/a", "https://github.com/b"],
+          failure: { error: "Forbidden", status: 403 },
+          resolved: 1,
+        },
         withdrawn: { reason: "the head moved", reviews: [90] },
       })
     ).toStrictEqual({
+      answeredThreads: ["https://github.com/a", "https://github.com/b"],
       codexSummary: 60,
       headSha: HEAD,
       modelInvoked: false,
       reason: undefined,
+      resolveError: "Forbidden",
+      resolveErrorStatus: 403,
+      resolvedThreads: 1,
       review: 100,
       reviewCreated: true,
       status: "approved",

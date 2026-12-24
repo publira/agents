@@ -10,6 +10,11 @@ export const CODEX_LOGIN = "chatgpt-codex-connector[bot]";
 // one takes its name.
 const CODEX_USER_ID = 199_175_422;
 
+/** Whether an account is Codex's, by its login and its ID. */
+export const isCodex = (
+  account: { login: string; id?: number } | null | undefined
+): boolean => account?.login === CODEX_LOGIN && account.id === CODEX_USER_ID;
+
 const SUMMARY_MARKER = "<!-- codex-pull-request-review-summary -->";
 
 // One line of its own, right below the marker.
@@ -164,11 +169,7 @@ export const evaluateCodexReview = (
   const verdicts = comments.flatMap((comment): CodexReviewVerdict[] => {
     const { author, body, id, url } = comment;
 
-    if (
-      author === null ||
-      author.id !== CODEX_USER_ID ||
-      !isCodexReviewSummary(body, author.login)
-    ) {
+    if (!isCodex(author) || !isCodexReviewSummary(body, CODEX_LOGIN)) {
       return [];
     }
 

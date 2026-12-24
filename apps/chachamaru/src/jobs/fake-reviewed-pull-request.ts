@@ -28,6 +28,13 @@ export interface FakeComment {
   url: string;
 }
 
+export interface FakeThread {
+  /** Who wrote each of its comments, oldest first. */
+  authors: FakeComment["author"][];
+  id: string;
+  isResolved: boolean;
+}
+
 export interface DismissedEvent {
   actor: { login: string } | null;
   dismissed_review: { review_id: number };
@@ -50,7 +57,9 @@ const request = z.object({
   event: z.string().optional(),
   message: z.string().optional(),
   query: z.string().optional(),
-  variables: z.object({ id: z.string().optional() }).optional(),
+  variables: z
+    .object({ id: z.string().optional(), threadId: z.string().optional() })
+    .optional(),
 });
 
 const refuse = (status: number) =>
@@ -100,6 +109,8 @@ export const fakeReviewedPullRequest = (
 
   /** What GitHub answers for ykzts's permission. */
   const access = { permission: "admin", status: 200 };
+  /** What GitHub answers for the permission of anyone else, by login. */
+  const permissions = new Map<string, string>();
   /** What GitHub answers a dismissal with. */
   const dismissing = { status: 200 };
 
@@ -114,6 +125,10 @@ export const fakeReviewedPullRequest = (
 
   /** The comments on the pull request, as GraphQL returns them. */
   const comments: FakeComment[] = [];
+  /** The review threads, as GraphQL returns them. */
+  const threads: FakeThread[] = [];
+  /** The IDs of the threads that GitHub refuses to resolve. */
+  const unresolvable = new Set<string>();
   /** The dismissals among the pull request's events. */
   const events: DismissedEvent[] = [];
 
@@ -170,6 +185,23 @@ export const fakeReviewedPullRequest = (
       });
     }
 
+    if (query.includes("resolveReviewThread")) {
+      const thread = threads.find(({ id }) => id === variables?.threadId);
+
+      if (thread === undefined || unresolvable.has(thread.id)) {
+        return Response.json({
+          data: { resolveReviewThread: null },
+          errors: [{ message: "Resource not accessible by integration" }],
+        });
+      }
+
+      thread.isResolved = true;
+
+      return Response.json({
+        data: { resolveReviewThread: { clientMutationId: null } },
+      });
+    }
+
     return Response.json({
       data: {
         repository: {
@@ -177,6 +209,15 @@ export const fakeReviewedPullRequest = (
           pullRequest: {
             headRefOid: pull.sha,
             lastEditedAt: pull.editedAt,
+            reviewThreads: page(
+              threads.map(({ authors, id, isResolved }) => ({
+                comments: page(
+                  authors.map((author) => ({ url: `${PULL}#${id}`, author }))
+                ),
+                id,
+                isResolved,
+              }))
+            ),
             reviews: page(
               reviews.map(({ body, id, state, user }) => ({
                 author: {
@@ -201,6 +242,15 @@ export const fakeReviewedPullRequest = (
     path: string,
     sent: z.infer<typeof request>
   ): Response => {
+    const permission = permissions.get(
+      /\/collaborators\/(?<login>[^/]+)\/permission$/u.exec(path)?.groups
+        ?.login ?? ""
+    );
+
+    if (permission !== undefined) {
+      return Response.json({ permission });
+    }
+
     switch (`${method} ${path}`) {
       case `GET ${REPOSITORY}/collaborators/ykzts/permission`: {
         return Response.json(
@@ -329,8 +379,11 @@ export const fakeReviewedPullRequest = (
     events,
     minimized,
     octokit,
+    permissions,
     pull,
     reviews,
+    threads,
+    unresolvable,
     writes,
     states: () => reviews.map(({ state }) => state),
   };
