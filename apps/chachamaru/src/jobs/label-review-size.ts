@@ -8,12 +8,14 @@ import type { Octokit, PullRequestLocation } from "@publira/github";
 import {
   countSignificantLines,
   findReviewSizeLabelRefusal,
-  findReviewSizeWeights,
+  REVIEW_SIZE_CONFIG_PATH,
   scoreReviewSize,
 } from "@publira/maintenance-policies";
 import type { ReviewSizeLabel } from "@publira/maintenance-policies";
 
 import type { LogFields } from "#runtime/log.ts";
+
+import { readReviewSizeConfig } from "./review-size-config.ts";
 
 export type LabelReviewSizeResult =
   | { status: "left"; reason: string; score?: number; label?: ReviewSizeLabel }
@@ -43,7 +45,8 @@ const left = (reason: string): LabelReviewSizeResult => ({
 
 /**
  * Gives a pull request the `size/*` label that its changes score, unless it
- * carries one. No model is asked.
+ * carries one, in a repository that declares what its files weigh. No model
+ * is asked.
  *
  * The score is `scoreReviewSize`'s, which the review size endpoint answers
  * too, so an author gets the same one before opening the pull request. The
@@ -59,11 +62,18 @@ export const labelReviewSize = async ({
   dryRun = false,
   authorLabelDelay = AUTHOR_LABEL_DELAY_MS,
 }: LabelReviewSizeOptions): Promise<LabelReviewSizeResult> => {
-  const weights = findReviewSizeWeights({ owner, repo });
+  const reading = await readReviewSizeConfig(octokit, { owner, repo });
 
-  if (weights === undefined) {
-    return left("the bot has no review size weights for the repository");
+  if (reading.result === "missing") {
+    return left(`the default branch has no ${REVIEW_SIZE_CONFIG_PATH}`);
   }
+
+  // Never scored with a fallback, which would pass for the declared weights.
+  if (reading.result === "invalid") {
+    return left(reading.reason);
+  }
+
+  const { weights } = reading.config;
 
   const pull = { pull_number: pullNumber, owner, repo };
 

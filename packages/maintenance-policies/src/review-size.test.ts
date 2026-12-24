@@ -1,16 +1,76 @@
+import { Ajv2020 } from "ajv/dist/2020.js";
 import { describe, expect, it } from "vitest";
+import { parse } from "yaml";
 
 import {
   countSignificantLines,
   findReviewSizeLabelRefusal,
-  findReviewSizeWeights,
   labelReviewSize,
+  parseReviewSizeConfig,
   readReviewSizeDiff,
+  REVIEW_SIZE_CONFIG_JSON_SCHEMA,
+  REVIEW_SIZE_CONFIG_SCHEMA_URL,
   scoreReviewSize,
 } from "./review-size.ts";
 
-const weights =
-  findReviewSizeWeights({ owner: "publira", repo: "publira" }) ?? [];
+// The weights of publira/publira.
+const CONFIG = `weights:
+  # Lock files: written by a tool, read by nobody.
+  - coefficient: 0
+    paths:
+      - pnpm-lock.yaml
+      - mobile/pubspec.lock
+      - skills-lock.json
+      - .devcontainer/devcontainer-lock.json
+  - coefficient: 0.2
+    paths:
+      - locales/*.json
+      - assets/**/*.svg
+      - "**/fixtures/**"
+      - "**/testdata/**"
+      - "**/__snapshots__/**"
+      - "**/*.snap"
+  - coefficient: 0.3
+    paths: ["**/*.md", "**/*.mdx", "**/*.txt", LICENSE]
+  - coefficient: 0.5
+    paths:
+      - "**/*_test.go"
+      - "**/*.test.ts"
+      - "**/*.test.tsx"
+      - "**/*.spec.ts"
+      - "**/*.spec.tsx"
+      - "**/*_test.dart"
+      - e2e/**
+      - mobile/test/**
+      - mobile/integration_test/**
+  - coefficient: 0.7
+    paths:
+      - "**/*.yml"
+      - "**/*.yaml"
+      - "**/*.json"
+      - "**/*.json5"
+      - "**/*.toml"
+      - "**/*.xml"
+      - "**/*.properties"
+      - "**/*.plist"
+      - "**/*.xcconfig"
+  - coefficient: 0.9
+    paths: ["**/*.tsx"]
+  - coefficient: 1.5
+    paths: [proto/**, db/migrations/**, db/query/**]
+`;
+
+const weightsOf = (source: string) => {
+  const parsed = parseReviewSizeConfig(source);
+
+  if (parsed.result === "invalid") {
+    throw new Error(parsed.reason);
+  }
+
+  return parsed.config.weights;
+};
+
+const weights = weightsOf(CONFIG);
 
 const GITATTRIBUTES = [
   "# Mark generated files.",
@@ -39,18 +99,96 @@ const diffOf = (file: string, ...changes: string[]) =>
     "",
   ].join("\n");
 
-describe(findReviewSizeWeights, () => {
-  it("ignores the case of a repository's name", () => {
+describe(parseReviewSizeConfig, () => {
+  it("reads a declaration", () => {
     expect(
-      findReviewSizeWeights({ owner: "Publira", repo: "PUBLIRA" })
-    ).toStrictEqual(weights);
-    expect(weights).not.toHaveLength(0);
+      parseReviewSizeConfig(
+        'weights:\n  - coefficient: 0\n    paths: [pnpm-lock.yaml]\n  - coefficient: 1.5\n    paths: ["proto/**"]\n'
+      )
+    ).toStrictEqual({
+      config: {
+        weights: [
+          { coefficient: 0, paths: ["pnpm-lock.yaml"] },
+          { coefficient: 1.5, paths: ["proto/**"] },
+        ],
+      },
+      result: "valid",
+    });
   });
 
-  it("has none for a repository without its own", () => {
-    expect(
-      findReviewSizeWeights({ owner: "publira", repo: "ops" })
-    ).toBeUndefined();
+  it("reads one that leaves every file its default weight", () => {
+    expect(weightsOf("weights: []")).toStrictEqual([]);
+  });
+
+  it.each([
+    ["an empty file", "", ".chachamaru/review-size.yml: "],
+    ["other fields", "weights: []\nthresholds: {}", "thresholds"],
+    [
+      "a negative coefficient",
+      "weights: [{ coefficient: -1, paths: [a] }]",
+      "weights[0].coefficient",
+    ],
+    [
+      "an infinite coefficient",
+      "weights: [{ coefficient: .inf, paths: [a] }]",
+      "weights[0].coefficient",
+    ],
+    [
+      "a coefficient without paths",
+      "weights: [{ coefficient: 1, paths: [] }]",
+      "weights[0].paths",
+    ],
+    ["an unquoted wildcard", "weights: [**/*.md]", "is not YAML"],
+  ])("refuses %s", (_, source, reason) => {
+    const parsed = parseReviewSizeConfig(source);
+
+    expect(parsed.result === "invalid" && parsed.reason).toContain(reason);
+  });
+
+  it.each(["/pnpm-lock.yaml", "e2e/", "./a", "../a", "a//b", "a**", "**.md"])(
+    "refuses the path %s",
+    (path) => {
+      expect(
+        parseReviewSizeConfig(
+          JSON.stringify({ weights: [{ coefficient: 1, paths: [path] }] })
+        )
+      ).toMatchObject({ result: "invalid" });
+    }
+  );
+});
+
+describe("the JSON Schema", () => {
+  // Strict mode also refuses a keyword the schema should not carry.
+  const validate = new Ajv2020({ allErrors: true, strict: true }).compile(
+    REVIEW_SIZE_CONFIG_JSON_SCHEMA
+  );
+
+  it("is identified by the URL it is served at", () => {
+    expect(REVIEW_SIZE_CONFIG_JSON_SCHEMA.$id).toBe(
+      REVIEW_SIZE_CONFIG_SCHEMA_URL
+    );
+  });
+
+  it("accepts a declaration", () => {
+    expect(validate(parse(CONFIG))).toBeTruthy();
+  });
+
+  it.each([
+    ["no weights", {}],
+    ["another field", { labels: {}, weights: [] }],
+    ["a missing coefficient", { weights: [{ paths: ["a"] }] }],
+    ["a negative one", { weights: [{ coefficient: -1, paths: ["a"] }] }],
+    ["no paths", { weights: [{ coefficient: 1, paths: [] }] }],
+  ])("refuses %s", (_, declaration) => {
+    expect(validate(declaration)).toBeFalsy();
+  });
+
+  // A change that makes a valid declaration invalid needs a new major
+  // version, at a URL of its own, rather than a new snapshot.
+  it("matches the published v1", async () => {
+    await expect(
+      `${JSON.stringify(REVIEW_SIZE_CONFIG_JSON_SCHEMA, null, 2)}\n`
+    ).toMatchFileSnapshot("__snapshots__/review-size-v1.json");
   });
 });
 
@@ -243,6 +381,46 @@ describe(scoreReviewSize, () => {
     ["db/query/episode.sql", 1.5],
   ])("weighs %s as %d", (file, coefficient) => {
     expect(coefficientOf(file)).toBe(coefficient);
+  });
+
+  it.each([
+    ["pnpm-lock.yaml", "pnpm-lock.yaml", true],
+    ["pnpm-lock.yaml", "docs/pnpm-lock.yaml", false],
+    ["*.md", "README.md", true],
+    ["*.md", "docs/README.md", false],
+    ["**/*.md", "README.md", true],
+    ["**/*.md", ".github/docs/README.md", true],
+    ["e2e/**", "e2e/tests/reader.spec.ts", true],
+    ["e2e/**", "apps/e2e/reader.spec.ts", false],
+    ["a/**/b", "a/b", true],
+    ["a/**/b", "a/x/y/b", true],
+    ["**", "any/file", true],
+    ["v?.sql", "v1.sql", true],
+    ["v?.sql", "v10.sql", false],
+    ["app/[locale]/*.ts", "app/[locale]/a.ts", true],
+    ["app/[locale]/*.ts", "app/l/a.ts", false],
+  ])(
+    "reads the path %s against %s from the root: %s",
+    (path, file, matches) => {
+      expect(
+        scoreReviewSize({
+          files: [{ file, significantLines: 1 }],
+          weights: [{ coefficient: 3, paths: [path] }],
+        }).score
+      ).toBe(matches ? 3 : 1);
+    }
+  );
+
+  it("takes the first entry that matches", () => {
+    expect(
+      scoreReviewSize({
+        files: [{ file: "a.test.ts", significantLines: 1 }],
+        weights: [
+          { coefficient: 0.5, paths: ["**/*.test.ts"] },
+          { coefficient: 2, paths: ["**/*.ts"] },
+        ],
+      }).score
+    ).toBe(0.5);
   });
 
   it.each([

@@ -235,6 +235,8 @@ export {
 
 export type {
   ReviewSize,
+  ReviewSizeConfig,
+  ReviewSizeConfigParseResult,
   ReviewSizeFile,
   ReviewSizeFileScore,
   ReviewSizeInput,
@@ -247,9 +249,12 @@ export type {
 export {
   countSignificantLines,
   findReviewSizeLabelRefusal,
-  findReviewSizeWeights,
   labelReviewSize,
+  parseReviewSizeConfig,
   readReviewSizeDiff,
+  REVIEW_SIZE_CONFIG_JSON_SCHEMA,
+  REVIEW_SIZE_CONFIG_PATH,
+  REVIEW_SIZE_CONFIG_SCHEMA_URL,
   scoreReviewSize,
 } from "./review-size.ts";
 

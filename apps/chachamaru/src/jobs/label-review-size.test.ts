@@ -8,6 +8,7 @@ import {
 
 const REPOSITORY = "/repos/publira/publira";
 const PULL = `${REPOSITORY}/pulls/70`;
+const READ_CONFIG = `GET ${REPOSITORY}/contents/.chachamaru%2Freview-size.yml`;
 const LABELS = `${REPOSITORY}/issues/70/labels`;
 
 interface File {
@@ -24,7 +25,11 @@ const SOURCE: File = {
   patch: "@@ -1,2 +1,3 @@\n-const ttl = 1\n+const ttl = 2\n+}",
 };
 
+const CONFIG = "weights: [{ coefficient: 0.5, paths: [e2e/**] }]";
+
 interface Scenario {
+  /** The repository's declaration, or `null` when it has none. */
+  config?: string | null;
   /** Its draft state and labels at each read; the last one stays. */
   reads?: readonly { draft?: boolean; labels?: readonly string[] }[];
   state?: string;
@@ -34,6 +39,13 @@ interface Scenario {
   label?: { archived_at: string | null } | null;
 }
 
+const fileResponse = (content: string) =>
+  Response.json({
+    content: Buffer.from(content).toString("base64"),
+    encoding: "base64",
+    type: "file",
+  });
+
 // Answers the GitHub API for publira/publira#70 and records the requests.
 const fakeGitHub = ({
   reads = [{}],
@@ -41,6 +53,7 @@ const fakeGitHub = ({
   files = [SOURCE],
   changedFiles = files.length,
   label = { archived_at: null },
+  config = CONFIG,
 }: Scenario = {}) => {
   const routes: string[] = [];
   const writes: unknown[] = [];
@@ -68,13 +81,11 @@ const fakeGitHub = ({
       }
 
       if (route === `GET ${REPOSITORY}/contents/.gitattributes`) {
-        return Response.json({
-          content: Buffer.from("**/gen/** linguist-generated").toString(
-            "base64"
-          ),
-          encoding: "base64",
-          type: "file",
-        });
+        return fileResponse("**/gen/** linguist-generated");
+      }
+
+      if (route === READ_CONFIG && config !== null) {
+        return fileResponse(config);
       }
 
       if (route.startsWith(`GET ${REPOSITORY}/labels/`) && label !== null) {
@@ -204,14 +215,41 @@ describe(labelReviewSize, () => {
     expect(writes).toStrictEqual([]);
   });
 
-  it("asks GitHub nothing about a repository without weights", async () => {
-    const { octokit, routes } = fakeGitHub();
+  it("weighs a file as the repository declares", async () => {
+    const { octokit } = fakeGitHub({
+      files: [{ ...SOURCE, filename: "e2e/reader.ts" }],
+    });
 
     await expect(
-      labelReviewSize({ ...location, octokit, repo: "ops" })
-    ).resolves.toMatchObject({ status: "left" });
-    expect(routes).toStrictEqual([]);
+      labelReviewSize({ ...location, octokit })
+    ).resolves.toMatchObject({ score: 1, status: "added" });
   });
+
+  it.each<[string, string | null, string]>([
+    [
+      "without a declaration",
+      null,
+      "the default branch has no .chachamaru/review-size.yml",
+    ],
+    [
+      "with an invalid one",
+      "weights: [{ coefficient: -1, paths: [e2e/**] }]",
+      ".chachamaru/review-size.yml: ",
+    ],
+  ])(
+    "asks GitHub nothing else about a repository %s",
+    async (_, config, reason) => {
+      const { octokit, routes } = fakeGitHub({ config });
+
+      await expect(
+        labelReviewSize({ ...location, octokit })
+      ).resolves.toStrictEqual({
+        reason: expect.stringContaining(reason),
+        status: "left",
+      });
+      expect(routes).toStrictEqual([READ_CONFIG]);
+    }
+  );
 });
 
 describe(summarizeLabelReviewSizeResult, () => {
