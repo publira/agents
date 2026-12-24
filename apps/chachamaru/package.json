@@ -26,7 +26,7 @@
     "@publira/npm-registry": "workspace:*",
     "@publira/pnpm-workspace": "workspace:*",
     "@vercel/sandbox": "5.4.1",
-    "ai": "7.1.15",
+    "ai": "7.1.16",
     "eve": "1.21.0",
     "zod": "catalog:"
   },
