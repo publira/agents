@@ -74,6 +74,7 @@ describe(createApprovalCommandHandlers, () => {
     await handlers.issue_comment(delivery(), context);
 
     expect(approve).toHaveBeenCalledWith({
+      acknowledge: expect.any(Function),
       botLogin: BOT,
       comment: {
         author: { login: "ykzts", type: "User" },

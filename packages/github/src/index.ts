@@ -137,6 +137,14 @@ export {
   getPullRequestRevision,
 } from "./pull-request-editor.ts";
 
+export type {
+  EnsureIssueCommentReactionOptions,
+  EnsureIssueCommentReactionResult,
+  ReactionContent,
+} from "./reaction.ts";
+
+export { ensureIssueCommentReaction } from "./reaction.ts";
+
 export type { RepositoryFileLocation } from "./repository-file.ts";
 
 export {

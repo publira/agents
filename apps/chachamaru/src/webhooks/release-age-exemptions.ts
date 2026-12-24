@@ -8,6 +8,7 @@ import {
 import { loggableFailure, withFields } from "#runtime/log.ts";
 import { readSettings } from "#runtime/settings.ts";
 
+import { createCommandAcknowledgement } from "./command-acknowledgement.ts";
 import type { WebhookHandler } from "./receive-webhook.ts";
 
 const issueCommentEvent = z.object({
@@ -90,6 +91,14 @@ export const createReleaseAgeExemptionHandlers = ({
 
       const result = await approve({
         ...location,
+        acknowledge: createCommandAcknowledgement({
+          commentId: comment.id,
+          log: jobLog,
+          owner: location.owner,
+          repo: location.repo,
+          dryRun,
+          octokit,
+        }),
         botLogin,
         comment: {
           author: comment.user.login,

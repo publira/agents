@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { codexReviewApprovalMarker } from "./approve-on-codex-review.ts";
 import {
@@ -13,6 +13,7 @@ import {
   NEW_HEAD,
 } from "./fake-reviewed-pull-request.ts";
 import type { FakeReview } from "./fake-reviewed-pull-request.ts";
+import type { AcknowledgeCommand } from "./receive-command.ts";
 import { AGENT_DISCLOSURES_MARKER } from "./review-agent-disclosures.ts";
 
 const URL_OF_COMMENT = "https://github.com/publira/agents/pull/70#issuecomment";
@@ -21,9 +22,11 @@ const DISCLOSURE = "Assisted-by: Claude Code:claude-opus-5-5";
 const fakePullRequest = (initialReviews: Partial<FakeReview>[] = []) => {
   const github = fakeReviewedPullRequest(initialReviews);
   const { octokit } = github;
+  const acknowledge = vi.fn<AcknowledgeCommand>(() => Promise.resolve());
 
   return {
     ...github,
+    acknowledge,
     /** Handles a delivery of the comment, by default ykzts's command. */
     run: ({
       id = 50,
@@ -44,6 +47,7 @@ const fakePullRequest = (initialReviews: Partial<FakeReview>[] = []) => {
         pendingReviewWait: 1,
         pullNumber: 70,
         repo: "agents",
+        acknowledge,
         dryRun,
         octokit,
       }),
@@ -106,6 +110,7 @@ describe(approveOnCommand, () => {
       reason,
       status: "skipped",
     });
+    expect(github.acknowledge).not.toHaveBeenCalled();
     expect(github.writes).toStrictEqual([]);
   });
 
@@ -128,6 +133,7 @@ describe(approveOnCommand, () => {
       reason,
       status: "skipped",
     });
+    expect(github.acknowledge).not.toHaveBeenCalled();
     expect(github.writes).toStrictEqual([]);
   });
 

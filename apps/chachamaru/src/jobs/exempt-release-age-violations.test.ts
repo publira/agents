@@ -1,6 +1,6 @@
 import { createGitHubClient } from "@publira/github";
 import { formatReleaseAgeExemptionMarker } from "@publira/maintenance-policies";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
 import {
@@ -9,6 +9,7 @@ import {
   minimizeOutdatedReleaseAgeQuestions,
   summarizeReleaseAgeExemptionResult,
 } from "./exempt-release-age-violations.ts";
+import type { AcknowledgeCommand } from "./receive-command.ts";
 
 const BOT = "chachamaru-bot[bot]";
 const HEAD = "4658aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -479,6 +480,8 @@ const approval = (body = "@chachamaru-bot add", author = "ykzts") => ({
   url: APPROVAL_URL,
 });
 
+const accept: AcknowledgeCommand = () => Promise.resolve();
+
 describe(approveReleaseAgeExemption, () => {
   it("records the approval and commits the entries on top of the head", async () => {
     const github = fakeGitHub({
@@ -488,6 +491,7 @@ describe(approveReleaseAgeExemption, () => {
     await expect(
       approveReleaseAgeExemption({
         ...location,
+        acknowledge: accept,
         comment: approval(),
         octokit: github.octokit,
       })
@@ -523,6 +527,7 @@ describe(approveReleaseAgeExemption, () => {
     await expect(
       approveReleaseAgeExemption({
         ...location,
+        acknowledge: accept,
         comment: approval(),
         dryRun: true,
         octokit: github.octokit,
@@ -547,6 +552,7 @@ describe(approveReleaseAgeExemption, () => {
     await expect(
       approveReleaseAgeExemption({
         ...location,
+        acknowledge: accept,
         comment: approval(),
         octokit: github.octokit,
       })
@@ -562,6 +568,7 @@ describe(approveReleaseAgeExemption, () => {
     await expect(
       approveReleaseAgeExemption({
         ...location,
+        acknowledge: accept,
         comment: approval(),
         dryRun: true,
         octokit: github.octokit,
@@ -626,19 +633,48 @@ describe(approveReleaseAgeExemption, () => {
       { now: new Date("2026-10-09T00:00:00.000Z") },
       { comments: [{ author: BOT, body: question(), id: 10 }] },
       "the entries the question asks for are no longer needed",
+      true,
     ],
-  ])("changes nothing for %s", async (_label, overrides, scenario, reason) => {
-    const github = fakeGitHub(scenario);
+  ])(
+    "changes nothing for %s",
+    async (_label, overrides, scenario, reason, acknowledged = false) => {
+      const github = fakeGitHub(scenario);
+      const acknowledge = vi.fn<AcknowledgeCommand>(accept);
+
+      await expect(
+        approveReleaseAgeExemption({
+          ...location,
+          acknowledge,
+          comment: approval(),
+          octokit: github.octokit,
+          ...overrides,
+        })
+      ).resolves.toMatchObject({ reason, status: "skipped" });
+      expect(acknowledge).toHaveBeenCalledTimes(acknowledged ? 1 : 0);
+      expect(github.writes).toStrictEqual([]);
+    }
+  );
+
+  it("acknowledges the reply before it writes anything", async () => {
+    const github = fakeGitHub({
+      comments: [{ author: BOT, body: question(), id: 10 }],
+    });
+
+    const acknowledge = vi.fn<AcknowledgeCommand>(() => {
+      expect(github.writes).toStrictEqual([]);
+
+      return Promise.resolve();
+    });
 
     await expect(
       approveReleaseAgeExemption({
         ...location,
         comment: approval(),
         octokit: github.octokit,
-        ...overrides,
+        acknowledge,
       })
-    ).resolves.toMatchObject({ reason, status: "skipped" });
-    expect(github.writes).toStrictEqual([]);
+    ).resolves.toMatchObject({ status: "committed" });
+    expect(acknowledge).toHaveBeenCalledOnce();
   });
 });
 

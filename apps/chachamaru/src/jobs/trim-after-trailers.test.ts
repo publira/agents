@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   BOT,
@@ -8,6 +8,7 @@ import {
 } from "./fake-reviewed-pull-request.ts";
 import type { FakeReview } from "./fake-reviewed-pull-request.ts";
 import { readAgentAssistedPullRequest } from "./read-agent-assisted-pull-request.ts";
+import type { AcknowledgeCommand } from "./receive-command.ts";
 import { reviewAgentDisclosures } from "./review-agent-disclosures.ts";
 import {
   summarizeTrimAfterTrailersResult,
@@ -27,6 +28,7 @@ const location = { owner: "publira", pullNumber: 70, repo: "agents" };
 const fakePullRequest = (initialReviews: Partial<FakeReview>[] = []) => {
   const github = fakeReviewedPullRequest(initialReviews);
   const { octokit, pull } = github;
+  const acknowledge = vi.fn<AcknowledgeCommand>(() => Promise.resolve());
 
   pull.messages = [`feat: x\n\n${CLAUDE}`];
   pull.body = `${KEPT}${SUFFIX}`;
@@ -34,6 +36,7 @@ const fakePullRequest = (initialReviews: Partial<FakeReview>[] = []) => {
 
   return {
     ...github,
+    acknowledge,
     /** Runs the disclosure review, as the event of an edit does. */
     review: async () =>
       reviewAgentDisclosures({
@@ -51,6 +54,7 @@ const fakePullRequest = (initialReviews: Partial<FakeReview>[] = []) => {
     } = {}) =>
       trimAfterTrailers({
         ...location,
+        acknowledge,
         botLogin: BOT,
         comment: {
           author: { login: "ykzts", type },
@@ -104,6 +108,7 @@ describe(trimAfterTrailers, () => {
       reason,
       status: "skipped",
     });
+    expect(github.acknowledge).not.toHaveBeenCalled();
     expect(github.writes).toStrictEqual([]);
   });
 
@@ -121,6 +126,7 @@ describe(trimAfterTrailers, () => {
       reason,
       status: "skipped",
     });
+    expect(github.acknowledge).not.toHaveBeenCalled();
     expect(github.writes).toStrictEqual([]);
   });
 

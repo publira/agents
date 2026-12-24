@@ -61,6 +61,7 @@ describe(createTrimCommandHandlers, () => {
     const { log, trim } = await deliver(COMMAND);
 
     expect(trim).toHaveBeenCalledWith({
+      acknowledge: expect.any(Function),
       botLogin: BOT,
       comment: {
         author: { login: "ykzts", type: "User" },
