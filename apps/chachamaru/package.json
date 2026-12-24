@@ -7,6 +7,7 @@
   "type": "module",
   "imports": {
     "#ai/*": "./src/ai/*",
+    "#endpoints/*": "./src/endpoints/*",
     "#jobs/*": "./src/jobs/*",
     "#runtime/*": "./src/runtime/*",
     "#sandbox/*": "./src/sandbox/*",

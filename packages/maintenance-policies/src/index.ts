@@ -223,6 +223,26 @@ export {
   RENOVATE_UPDATE_MARKER,
 } from "./renovate-update.ts";
 
+export type {
+  ReviewSize,
+  ReviewSizeFile,
+  ReviewSizeFileScore,
+  ReviewSizeInput,
+  ReviewSizeLabel,
+  ReviewSizeLabelInput,
+  ReviewSizeWeight,
+  ReviewSizeWeights,
+} from "./review-size.ts";
+
+export {
+  countSignificantLines,
+  findReviewSizeLabelRefusal,
+  findReviewSizeWeights,
+  labelReviewSize,
+  readReviewSizeDiff,
+  scoreReviewSize,
+} from "./review-size.ts";
+
 export type { TrailerTrimVerdict } from "./trailer-trim.ts";
 
 export { evaluateTrailerTrim } from "./trailer-trim.ts";

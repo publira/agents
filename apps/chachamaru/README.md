@@ -16,8 +16,8 @@ The bot acts on repositories as a GitHub App, installed on the repositories it m
 - **Webhook URL**: `https://chachamaru.publira.dev/github/webhooks`, the production domain, with a random **webhook secret**. Use the custom domain, not a `*.vercel.app` one, which someone else could claim once the project gives it up. Install the App only once the production deployment has the credentials below; until then the route answers `503`. GitHub does not retry a failed delivery, and a delivery can be redelivered by hand only within three days.
 - **Repository permissions**:
   - Metadata: read. Required by every App. Also tells whether the reviewer of a precedent, the author of a reply that approves a [release age exemption](#release-age-exemptions), or the author of a command to [approve](#approving-on-a-maintainers-command) or to [trim a description](#trimming-a-description-after-its-trailers), can write to the repository, which is what makes them a maintainer: an author association reads `CONTRIBUTOR` to the App for a member whose organization membership is private.
-  - Contents: read and write. Reads files, and compares the commit a release is tagged on with the default branch's history, reads when a pull request's branch was last pushed, creates the branches and commits of maintenance pull requests, commits the synced Dev Container lock files, the regenerated output, the lint fixes, and the release age exemptions a maintainer approved to Renovate pull requests, and merges the Renovate pull requests the bot auto-merges.
-  - Pull requests: read and write. Opens pull requests, submits reviews, minimizes the bot's outdated or resolved ones, and updates or dismisses its change requests, enables auto-merge or queues a pull request, adds or removes the `ai-assisted` label, [trims a description](#trimming-a-description-after-its-trailers) on a maintainer's command, comments on a Renovate pull request whose lint findings a model could not fix, and asks on one whether to exempt versions from `minimumReleaseAge`, recording a maintainer's approval in that comment.
+  - Contents: read and write. Reads files, and compares the commit a release is tagged on with the default branch's history, reads when a pull request's branch was last pushed, reads the `.gitattributes` that tells [generated files](#labelling-the-review-size) apart, creates the branches and commits of maintenance pull requests, commits the synced Dev Container lock files, the regenerated output, the lint fixes, and the release age exemptions a maintainer approved to Renovate pull requests, and merges the Renovate pull requests the bot auto-merges.
+  - Pull requests: read and write. Opens pull requests, submits reviews, minimizes the bot's outdated or resolved ones, and updates or dismisses its change requests, enables auto-merge or queues a pull request, adds or removes the `ai-assisted` label, adds a [`size/*` label](#labelling-the-review-size), [trims a description](#trimming-a-description-after-its-trailers) on a maintainer's command, comments on a Renovate pull request whose lint findings a model could not fix, and asks on one whether to exempt versions from `minimumReleaseAge`, recording a maintainer's approval in that comment.
   - Issues: read and write. Reads an issue's parent and sub-issues, closes an issue whose sub-issues are all closed, and comments on it, and moves an issue to In progress once one of its sub-issues is started. Reads the issues labelled `waiting-for-release` and when the label was applied, takes it off those whose prerequisite a release carries, and comments on them. Gives an issue the type, field values, labels, and milestone it [lacks](#issue-metadata), and reads the issues related to it.
   - Checks: read, and Commit statuses: read. Tell whether a pull request's CI passed.
 - **Organization permissions**:
@@ -25,7 +25,7 @@ The bot acts on repositories as a GitHub App, installed on the repositories it m
 - **Account permissions**: none.
 - **Events**: only those the bot handles; see `src/webhooks/handlers.ts`. GitHub sends installation events regardless. They are now:
   - Issues and Sub-issues: close an issue as completed when all of its sub-issues are closed, and move it to In progress when one of them is started. Issues also: complete the metadata of an issue when it is opened.
-  - Pull request: label a pull request `ai-assisted` when its commits disclose a coding agent, request changes while its description does not end with their disclosures, and look again at [Codex's code review](#approving-on-codexs-code-review), whose clean result may have waited for either.
+  - Pull request: label a pull request `ai-assisted` when its commits disclose a coding agent, request changes while its description does not end with their disclosures, and look again at [Codex's code review](#approving-on-codexs-code-review), whose clean result may have waited for either. Also label one with its expected [review size](#labelling-the-review-size) when it is opened or marked ready for review.
   - Release: take `waiting-for-release` off the issues whose prerequisite a published release carries, prereleases aside.
   - Issue comment: commit the `minimumReleaseAgeExclude` entries a maintainer approved in a reply on a Renovate pull request, approve a pull request when a maintainer comments the [command](#approving-on-a-maintainers-command), trim its description on [another](#trimming-a-description-after-its-trailers), and approve one when [Codex's code review](#approving-on-codexs-code-review) of its head is clean.
   - Check suite, Pull request, and Status: commit the regenerated Dev Container lock file to a Renovate pull request that bumps a Feature, commit the regenerated output to one that updates a code generator, commit the automatic lint fixes, or a model's fixes of the findings they leave, to one whose checks failed, or ask whether to exempt the versions pnpm refused to install for `minimumReleaseAge`, approve a Renovate pull request when a maintainer approved and merged the same update in another Publira repository, and auto-merge it when that is on.
@@ -49,7 +49,7 @@ Environment variables of the Vercel project turn the bot's writes on and off. Ea
 
 | Variable | Default | Effect |
 | --- | --- | --- |
-| `DRY_RUN` | `false` | Every job still evaluates and logs what it would do, but writes nothing to GitHub: no review, updated, dismissed, or minimized review, auto-merge, commit, branch, pull request, trimmed description, or issue metadata. The [reconciliation of issue metadata](#reconciliation) asks no model then. |
+| `DRY_RUN` | `false` | Every job still evaluates and logs what it would do, but writes nothing to GitHub: no review, updated, dismissed, or minimized review, auto-merge, commit, branch, pull request, label, trimmed description, or issue metadata. The [reconciliation of issue metadata](#reconciliation) asks no model then. |
 | `RENOVATE_AUTO_MERGE` | `false` | Has GitHub merge the Renovate pull requests the bot approved; see below. |
 
 The bot acts only on the repositories the App is installed on. To start on a new feature or more repositories, install the App on a few of them, run with `DRY_RUN=true`, read the logs, and then turn `DRY_RUN` off and widen the installation.
@@ -75,12 +75,15 @@ The bot writes one JSON object per line to the Vercel project's runtime logs, wi
 - `complete-issue-metadata`: the `issue`, the `status` (`completed`, `incomplete` when metadata it has to have is still missing, `planned` in a dry run, or `left`, with the `reason`), what it wrote or would (`type`, `milestone` by number, `labels`, and `fields` with their values, a text field by its name alone), what is still `missing`, the model's answers it refused (`rejected`), the definitions the App cannot read (`unavailable`), the writes that failed (`failures`, logged as an error), whether a model was asked (`modelInvoked`, with the `model`), and why it was not asked or gave no answer (`modelReason`). The reconciliation adds a last line with the number of issues it found (`candidates`) and `evaluated`. No line holds an issue's title or body.
 - `exempt-release-age-violations`: the `status`, the `headSha` it read, the `entries` it asks for or adds, the `reason` it left the pull request alone, such as a reply that does not count, the `comment` it asked in with `commentCreated`, the reply that approved the entries (`approvedIn`), the `subject` of the commit it would write in a dry run, the `commit`, how many of its questions it minimized as outdated (`minimizedComments`), why it left them (`minimizeSkipped`), or why it could not (`minimizeError`, with `minimizeErrorStatus`), and, when it asked or committed after a failed install, whether approval and auto-merge wait for the commit's push (`evaluationDeferred`). For a reply, the `requestComment` and its `requestAuthor`. `modelInvoked` is always `false`.
 - `label-agent-assisted-pull-request`: the `status`, the number of `commits` it read, and the `reason` it left the label as it is. `modelInvoked` is always `false`.
+- `label-review-size`: the `status` (`added`, `would-add` in a dry run, or `left`), the `score` and its `label`, and the `reason` it added none. `modelInvoked` is always `false`.
 - `review-agent-disclosures`: the `status`, the `headSha` and the number of `commits` it read, the `reason`, such as how many disclosures are missing or why it left the reviews as they are, the `reviews` it submitted, updated, or dismissed, and, once the check passes, how many of its dismissed reviews it minimized as resolved (`minimizedReviews`) or why it could not (`minimizeError`, `minimizeErrorStatus`, logged as a warning). `modelInvoked` is always `false`.
 - `sync-devcontainer-lock-file`: the `status`, the `headSha` it read, the `lockFiles` it compared or committed, the `reason` it left the pull request alone, the `commit`, and whether approval and auto-merge wait for the commit's push (`evaluationDeferred`). `modelInvoked` is always `false`.
 - `regenerate-generated-output`: one line for each [target](#several-targets) the pull request triggers, naming the `target`, or one line without it for a pull request the job left alone. The `status`, the `headSha` it read, the target's generated `paths` it committed or would, the `ignoredPaths` its command changed outside them, the `reason` it left the pull request or the target alone, the `commit`, and whether approval and auto-merge wait for the commit's push (`evaluationDeferred`). When the sandbox could not fetch the head, install the generators, or run the command, the `step`, the `exitCode`, and the end of the command's `output`; when the target's regeneration threw, such as when no sandbox could start, the `error`, logged as an error. `modelInvoked` is always `false`.
 - `remove-expired-release-age-exclusions`: the `status`, the `reason` a repository was skipped, such as a default branch that does not exist yet or has no `pnpm-workspace.yaml`, the `expired` entries, whether the rules or a model chose the lines (`editedBy`), whether a model was asked in this run (`modelInvoked`, with the `model`), and the `pullRequest` with `pullRequestCreated`.
 - `trim-after-trailers`: the `status` (`trimmed`, `would-trim` in a dry run, or `skipped`), the `headSha` it read, the `reason` it skipped the command, how many characters it cut off (`removedLength`), and the comment (`requestComment`) and its author (`requestAuthor`). No line holds any of the description, and a comment that is not the command gets no line. `modelInvoked` is always `false`.
 - `update-agent-skills`: the `status`, the default branch's commit the update ran on (`baseSha`), the `skills` it added, updated, or removed, the `paths` it commits and the `ignoredPaths` it leaves out, whether it committed (`committed`), and the `pullRequest` with `pullRequestCreated`. When the sandbox could not clone the repository or update its skills, the `step`, the `exitCode`, and the end of the command's `output`. `modelInvoked` is always `false`.
+
+The [review size endpoint](#scoring-a-diff-before-opening-its-pull-request) is no job. Its lines name the `endpoint` (`review-size`), the `repository`, and the size of the body in `bytes`, with the `score` and the `label`, or the `error` and its `status` when GitHub did not return `.gitattributes`. A request refused before its body is read in full gets no line.
 
 ### Issue metadata
 
@@ -276,6 +279,69 @@ Since the label is applied after the prerequisite is merged, the default branch 
 ### Labelling agent-assisted pull requests
 
 The bot gives a pull request the `ai-assisted` label when any of its commits carries an `Assisted-by:` trailer, matched case-insensitively as trailer tokens are, and takes the label off when none does, so a force-push that drops the agent commits drops the label too. GitHub lists at most 250 commits of a pull request, so the bot keeps the label on a longer one whose listed commits have no trailer. It evaluates a pull request when it is opened, marked ready for review, or pushed to, and leaves a draft alone until it is ready. It reads the labels from the API rather than from the event, and adds the label only in a repository that defines it and has not archived it.
+
+### Labelling the review size
+
+A diff's line count says little about how much review a pull request needs: a lock file refresh and a rewrite of the session handling can have as many lines. The bot gives a pull request one label from `size/xs` to `size/xl` for its expected review load, so that a reviewer can sort the queue by it. The label gates nothing. The bot scores only the repositories it has weights for, which is publira/publira for now; add another's to `packages/maintenance-policies/src/review-size.ts`.
+
+The score is the sum over the changed files of the file's coefficient times its significant lines. Added and removed lines both count, except blank ones, ones with nothing but delimiters, such as `});`, and ones with nothing but a JSX tag without attributes. The first row that matches a file gives its coefficient in publira/publira:
+
+| Files | Coefficient |
+| --- | --- |
+| Generated and vendored ones (`linguist-generated` and `linguist-vendored` in the root `.gitattributes` of the default branch), and lock files | 0 |
+| Fixtures, test data, snapshots, `locales/*.json`, and `assets/**/*.svg` | 0.2 |
+| Markdown and text | 0.3 |
+| Tests, including `e2e/`, `mobile/test/`, and `mobile/integration_test/` | 0.5 |
+| Workflows and configuration: YAML, JSON, TOML, XML, and the mobile platforms' property files | 0.7 |
+| React components (`*.tsx`) | 0.9 |
+| Contracts: `proto/`, `db/migrations/`, and `db/query/` | 1.5 |
+| Every other file | 1 |
+
+| Label     | Score      |
+| --------- | ---------- |
+| `size/xs` | up to 60   |
+| `size/s`  | up to 200  |
+| `size/m`  | up to 600  |
+| `size/l`  | up to 1600 |
+| `size/xl` | above 1600 |
+
+The bot evaluates a pull request when it is opened or marked ready for review, and leaves a draft alone until then. A push does not change the label, which is a snapshot of the moment the review was asked for. A `size/*` label the pull request already carries stays, because the author's judgment counts for more than the score. `gh pr create --label` adds its label a moment after it opened the pull request, so the bot waits 30 seconds and reads the labels again before it adds one. It adds the label only in a repository that defines it and has not archived it. For a file whose patch GitHub leaves out, such as an oversized one, it counts every added and deleted line, and it leaves alone a pull request with more files than GitHub lists, 3,000.
+
+#### Scoring a diff before opening its pull request
+
+`POST /review-size` answers the score, the label, and what each file adds, for the diff in the request's body and the repository in the `repository` parameter. The job and the endpoint use the same function, so they agree on the same changes:
+
+```sh
+git diff origin/main...HEAD | curl -fsS --data-binary @- "https://chachamaru.publira.dev/review-size?repository=publira/publira"
+```
+
+```json
+{
+  "files": [
+    {
+      "file": "server/main.go",
+      "significantLines": 12,
+      "coefficient": 1,
+      "score": 12
+    }
+  ],
+  "label": "size/xs",
+  "score": 12
+}
+```
+
+It refuses a request with a JSON `error`, which `curl` prints with `--fail-with-body` in place of `-f`:
+
+| Status | Reason |
+| --- | --- |
+| `400` | The repository is missing or malformed, or the body is not the output of `git diff`, such as a colored one. |
+| `404` | The bot has no weights for the repository. |
+| `413` | The diff is over 4 MB. A Vercel Function takes at most 4.5 MB. |
+| `502` | GitHub did not return the repository's `.gitattributes`. |
+
+A diff that large is mostly lock files or generated output, which score 0, so leave them out and the score stays the same: `git diff origin/main...HEAD -- . ':(exclude)pnpm-lock.yaml'`. The job has no such limit.
+
+The endpoint asks for no credentials, because the weights are public and it changes nothing. It keeps `.gitattributes` for a minute, so that its requests do not use up the App's rate limit. Limit the requests themselves in the Vercel project's Firewall, before you deploy the endpoint or announce it: add a rate limit rule for the path `/review-size`, counted by IP address. No setting in this repository creates that rule. The endpoint logs no part of a diff, not even a path in it.
 
 ### Reviewing agent disclosures
 
