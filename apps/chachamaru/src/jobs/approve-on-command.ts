@@ -4,8 +4,6 @@ import type { Octokit } from "@publira/github";
 import type { LogFields } from "#runtime/log.ts";
 
 import { isCodexReviewApproval } from "./approve-on-codex-review.ts";
-import { findCommandRefusal } from "./command-refusal.ts";
-import type { CommandComment } from "./command-refusal.ts";
 import {
   describeMove,
   findObjection,
@@ -20,6 +18,8 @@ import {
 } from "./own-approval.ts";
 import type { OutdatedApprovals, PullRequestState } from "./own-approval.ts";
 import type { AgentAssistedPullRequest } from "./read-agent-assisted-pull-request.ts";
+import { receiveCommand } from "./receive-command.ts";
+import type { AcknowledgeCommand, CommandComment } from "./receive-command.ts";
 
 /**
  * What the bot's approval on a command starts with, which tells it from the
@@ -66,6 +66,7 @@ export interface ApproveOnCommandOptions {
   botLogin: string;
   /** The new comment on the pull request. */
   comment: CommandComment;
+  acknowledge: AcknowledgeCommand;
   /** Decides without submitting a review. */
   dryRun?: boolean;
   /** Replaced in tests; see `ensureReview`. */
@@ -137,7 +138,7 @@ const reviewBody = (headSha: string, { id, author, url }: CommandComment) =>
 
 /**
  * Approves a pull request because a maintainer said so in a new comment that
- * is nothing but the command; see `findCommandRefusal`. The maintainer may be
+ * is nothing but the command; see `receiveCommand`. The maintainer may be
  * its author. No model is asked, and nothing about the changes is checked:
  * GitHub still enforces the required checks and reviews.
  *
@@ -162,7 +163,7 @@ export const approveOnCommand = async (
 ): Promise<ApproveOnCommandResult> => {
   const { octokit, botLogin, comment, dryRun = false } = options;
 
-  const commandRefusal = await findCommandRefusal("approve", options);
+  const commandRefusal = await receiveCommand("approve", options);
 
   if (commandRefusal !== undefined) {
     return { reason: commandRefusal, status: "skipped" };

@@ -4,10 +4,10 @@ import { evaluateTrailerTrim } from "@publira/maintenance-policies";
 
 import type { LogFields } from "#runtime/log.ts";
 
-import { findCommandRefusal } from "./command-refusal.ts";
-import type { CommandComment } from "./command-refusal.ts";
 import { shortSha } from "./own-approval.ts";
 import { readAgentAssistedPullRequest } from "./read-agent-assisted-pull-request.ts";
+import { receiveCommand } from "./receive-command.ts";
+import type { AcknowledgeCommand, CommandComment } from "./receive-command.ts";
 
 export type TrimAfterTrailersResult =
   | { status: "skipped"; headSha?: string; reason: string }
@@ -27,6 +27,7 @@ export interface TrimAfterTrailersOptions {
   botLogin: string;
   /** The new comment on the pull request. */
   comment: CommandComment;
+  acknowledge: AcknowledgeCommand;
   /** Decides without editing the description. */
   dryRun?: boolean;
 }
@@ -50,10 +51,7 @@ export const trimAfterTrailers = async (
 ): Promise<TrimAfterTrailersResult> => {
   const { octokit, owner, repo, pullNumber, comment, dryRun = false } = options;
 
-  const commandRefusal = await findCommandRefusal(
-    "trim-after-trailers",
-    options
-  );
+  const commandRefusal = await receiveCommand("trim-after-trailers", options);
 
   if (commandRefusal !== undefined) {
     return { reason: commandRefusal, status: "skipped" };

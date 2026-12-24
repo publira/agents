@@ -32,6 +32,8 @@ import {
 import { loggableFailure } from "#runtime/log.ts";
 import type { LogFields } from "#runtime/log.ts";
 
+import type { AcknowledgeCommand } from "./receive-command.ts";
+
 const MANIFEST_PATH = "pnpm-workspace.yaml";
 
 interface PullRequestOptions {
@@ -433,6 +435,7 @@ export const askReleaseAgeExemption = async (
 export interface ApproveReleaseAgeExemptionOptions extends PullRequestOptions {
   /** The new comment on the pull request. */
   comment: { id: number; body: string; author: string; url: string };
+  acknowledge: AcknowledgeCommand;
 }
 
 /**
@@ -444,6 +447,9 @@ export interface ApproveReleaseAgeExemptionOptions extends PullRequestOptions {
  * list and whose versions are still inside the window. The bot records the
  * approval in its question, so that a new head with the same versions gets
  * the entries again without asking. No model is asked.
+ *
+ * It acknowledges the comment once it found the question, without which a
+ * mention of the bot on a Renovate pull request may be about anything.
  */
 export const approveReleaseAgeExemption = async (
   options: ApproveReleaseAgeExemptionOptions
@@ -455,6 +461,7 @@ export const approveReleaseAgeExemption = async (
     pullNumber,
     botLogin,
     comment,
+    acknowledge,
     dryRun = false,
     now = new Date(),
   } = options;
@@ -516,6 +523,8 @@ export const approveReleaseAgeExemption = async (
   if (question === undefined) {
     return skip("no question of the bot for the head precedes the comment");
   }
+
+  await acknowledge();
 
   const workspace = await readManifest(options, headSha);
 

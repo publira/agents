@@ -3,11 +3,15 @@ import { isBotCommand } from "@publira/maintenance-policies";
 import type { BotCommand } from "@publira/maintenance-policies";
 import { z } from "zod";
 
-import type { CommandComment } from "#jobs/command-refusal.ts";
+import type {
+  AcknowledgeCommand,
+  CommandComment,
+} from "#jobs/receive-command.ts";
 import { loggableFailure, withFields } from "#runtime/log.ts";
 import type { LogFields } from "#runtime/log.ts";
 import type { readSettings } from "#runtime/settings.ts";
 
+import { createCommandAcknowledgement } from "./command-acknowledgement.ts";
 import type { WebhookHandler } from "./receive-webhook.ts";
 
 const issueCommentEvent = z.object({
@@ -45,6 +49,7 @@ export interface PullRequestCommandOptions {
     pullNumber: number;
     botLogin: string;
     comment: CommandComment;
+    acknowledge: AcknowledgeCommand;
     dryRun: boolean;
   }) => Promise<LogFields>;
   /** Reads the settings for each delivery. */
@@ -103,8 +108,18 @@ export const createPullRequestCommandHandler =
     });
 
     try {
+      const octokit = await app.getInstallationOctokit(payload.installation.id);
+
       const summary = await run({
         ...location,
+        acknowledge: createCommandAcknowledgement({
+          commentId: comment.id,
+          log: jobLog,
+          owner: location.owner,
+          repo: location.repo,
+          dryRun,
+          octokit,
+        }),
         comment: {
           author: comment.user,
           createdAt: comment.created_at,
@@ -112,9 +127,9 @@ export const createPullRequestCommandHandler =
           url: comment.html_url,
           body,
         },
-        octokit: await app.getInstallationOctokit(payload.installation.id),
         botLogin,
         dryRun,
+        octokit,
       });
 
       // A failure to minimize the bot's reviews undoes nothing the command did.

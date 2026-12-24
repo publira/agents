@@ -6,6 +6,7 @@ import { z } from "zod";
 
 const REPOSITORY = "/repos/publira/agents";
 const PULL = `${REPOSITORY}/pulls/70`;
+const REACTIONS = `${REPOSITORY}/issues/comments/50/reactions`;
 
 export const BOT = "chachamaru-bot[bot]";
 export const HEAD = "4658aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -53,6 +54,7 @@ export const dismissedEvent = (
 
 const request = z.object({
   body: z.string().optional(),
+  content: z.string().optional(),
   commit_id: z.string().optional(),
   event: z.string().optional(),
   message: z.string().optional(),
@@ -115,6 +117,10 @@ export const fakeReviewedPullRequest = (
   const dismissing = { status: 200 };
   /** What GitHub answers a request to minimize a review with. */
   const minimizing = { status: 200 };
+  /** What GitHub answers a reaction to the comment 50 with. */
+  const reacting = { status: 200 };
+  /** The bot's reactions to the comment 50, of which GitHub keeps one a kind. */
+  const reactions = new Set<string>();
 
   const reviews: FakeReview[] = initialReviews.map((review, index) => ({
     body: "",
@@ -173,6 +179,17 @@ export const fakeReviewedPullRequest = (
     }
 
     return Response.json(review);
+  };
+
+  const answerReaction = ({ content = "" }: z.infer<typeof request>) => {
+    if (reacting.status !== 200) {
+      return refuse(reacting.status);
+    }
+
+    const status = reactions.has(content) ? 200 : 201;
+    reactions.add(content);
+
+    return Response.json({ content, id: 7 }, { status });
   };
 
   const answerGraphql = ({
@@ -311,6 +328,10 @@ export const fakeReviewedPullRequest = (
         ]);
       }
 
+      case `POST ${REACTIONS}`: {
+        return answerReaction(sent);
+      }
+
       case "POST /graphql": {
         return answerGraphql(sent);
       }
@@ -388,6 +409,8 @@ export const fakeReviewedPullRequest = (
     octokit,
     permissions,
     pull,
+    reacting,
+    reactions,
     reviews,
     threads,
     unresolvable,
