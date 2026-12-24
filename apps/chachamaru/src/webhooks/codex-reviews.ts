@@ -89,10 +89,14 @@ export const createCodexReviewHandlers = ({
         dryRun,
       });
 
+      const summary = summarizeApproveOnCodexReviewResult(result);
+
+      // A failure to minimize the dismissed approvals leaves the new one
+      // standing.
       jobLog(
-        "info",
+        summary.minimizeError === undefined ? "info" : "warn",
         "Codex review evaluated",
-        summarizeApproveOnCodexReviewResult(result)
+        summary
       );
     } catch (error) {
       jobLog("error", "Codex review evaluation failed", {

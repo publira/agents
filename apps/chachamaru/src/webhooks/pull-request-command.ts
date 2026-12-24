@@ -117,7 +117,12 @@ export const createPullRequestCommandHandler =
         dryRun,
       });
 
-      jobLog("info", `${subject} evaluated`, summary);
+      // A failure to minimize the bot's reviews undoes nothing the command did.
+      jobLog(
+        summary.minimizeError === undefined ? "info" : "warn",
+        `${subject} evaluated`,
+        summary
+      );
     } catch (error) {
       jobLog("error", `${subject} failed`, {
         ...loggableFailure.safeParse(error).data,

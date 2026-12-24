@@ -66,6 +66,7 @@ describe(approveOnCommand, () => {
 
     await expect(github.run()).resolves.toStrictEqual({
       headSha: HEAD,
+      outdatedReviews: { minimized: 0 },
       review: { created: true, id: 100 },
       status: "approved",
     });
@@ -359,6 +360,71 @@ describe(approveOnCommand, () => {
     await expect(github.run()).resolves.toMatchObject({ status: "approved" });
   });
 
+  it("minimizes its dismissed approvals once it approves a new head", async () => {
+    const github = fakePullRequest([
+      { body: approvalCommandMarker(40), state: "DISMISSED" },
+      { body: codexReviewApprovalMarker(HEAD), state: "DISMISSED" },
+      { body: "Approved as the same update.", state: "DISMISSED" },
+      { body: AGENT_DISCLOSURES_MARKER, state: "DISMISSED" },
+      { state: "DISMISSED", user: { login: "yykamei" } },
+      { body: "Approved as the same update." },
+    ]);
+
+    github.pull.sha = NEW_HEAD;
+
+    await expect(github.run()).resolves.toMatchObject({
+      outdatedReviews: { minimized: 3 },
+      status: "approved",
+    });
+    expect(github.minimized).toStrictEqual(["1", "2", "3"]);
+  });
+
+  it("keeps the approval when minimizing the dismissed ones fails", async () => {
+    const github = fakePullRequest([
+      { body: approvalCommandMarker(40), state: "DISMISSED" },
+    ]);
+
+    github.minimizing.status = 403;
+
+    await expect(github.run()).resolves.toMatchObject({
+      outdatedReviews: { error: expect.any(String), status: 403 },
+      status: "approved",
+    });
+    expect(github.states()).toStrictEqual(["DISMISSED", "APPROVED"]);
+  });
+
+  it("minimizes nothing when it skips the command or its approval does not stand", async () => {
+    const dismissed = { body: approvalCommandMarker(40), state: "DISMISSED" };
+
+    const skipped = fakePullRequest([dismissed]);
+    skipped.pull.draft = true;
+
+    await expect(skipped.run()).resolves.toMatchObject({ status: "skipped" });
+
+    const withdrawn = fakePullRequest([dismissed]);
+    withdrawn.after.set("POST /reviews/101/events", push(withdrawn));
+
+    await expect(withdrawn.run()).resolves.toMatchObject({
+      status: "withdrawn",
+    });
+
+    const taken = fakePullRequest([dismissed]);
+    taken.after.set("POST /reviews/101/events", () => {
+      Object.assign(taken.reviews[1] ?? {}, { state: "DISMISSED" });
+    });
+
+    await expect(taken.run()).resolves.toStrictEqual({
+      headSha: HEAD,
+      review: { created: true, id: 101 },
+      status: "approved",
+    });
+    expect([
+      ...skipped.minimized,
+      ...withdrawn.minimized,
+      ...taken.minimized,
+    ]).toStrictEqual([]);
+  });
+
   it("leaves other reviewers' reviews as they are", async () => {
     const theirs = { state: "CHANGES_REQUESTED", user: { login: "yykamei" } };
     const github = fakePullRequest([theirs]);
@@ -372,13 +438,16 @@ describe(approveOnCommand, () => {
   });
 
   it("writes nothing in a dry run", async () => {
-    const github = fakePullRequest();
+    const github = fakePullRequest([
+      { body: approvalCommandMarker(40), state: "DISMISSED" },
+    ]);
 
     await expect(github.run({ dryRun: true })).resolves.toStrictEqual({
       headSha: HEAD,
       status: "would-approve",
     });
     expect(github.writes).toStrictEqual([]);
+    expect(github.minimized).toStrictEqual([]);
   });
 });
 
@@ -393,6 +462,9 @@ describe(summarizeApproveOnCommandResult, () => {
       })
     ).toStrictEqual({
       headSha: HEAD,
+      minimizeError: undefined,
+      minimizeErrorStatus: undefined,
+      minimizedReviews: undefined,
       modelInvoked: false,
       reason: "the head moved to c0ffee0 meanwhile",
       review: 100,
@@ -406,5 +478,30 @@ describe(summarizeApproveOnCommandResult, () => {
         status: "already-handled",
       })
     ).toMatchObject({ review: 1, reviewCreated: false });
+  });
+
+  it("tells how many reviews it minimized, or why it could not", () => {
+    const approved = {
+      headSha: HEAD,
+      review: { created: true, id: 100 },
+      status: "approved",
+    } as const;
+
+    expect(
+      summarizeApproveOnCommandResult({
+        ...approved,
+        outdatedReviews: { minimized: 2 },
+      })
+    ).toMatchObject({ minimizeError: undefined, minimizedReviews: 2 });
+    expect(
+      summarizeApproveOnCommandResult({
+        ...approved,
+        outdatedReviews: { error: "Forbidden", status: 403 },
+      })
+    ).toMatchObject({
+      minimizeError: "Forbidden",
+      minimizeErrorStatus: 403,
+      minimizedReviews: undefined,
+    });
   });
 });

@@ -11,12 +11,14 @@ import {
   findObjection,
   findRefusal,
   findStandingApproval,
+  minimizeOutdatedApprovals,
   readPullRequestState,
   shortSha,
   submitApproval,
+  summarizeOutdatedApprovals,
   withdrawalMessage,
 } from "./own-approval.ts";
-import type { PullRequestState } from "./own-approval.ts";
+import type { OutdatedApprovals, PullRequestState } from "./own-approval.ts";
 import type { AgentAssistedPullRequest } from "./read-agent-assisted-pull-request.ts";
 
 /**
@@ -44,6 +46,8 @@ export type ApproveOnCommandResult =
       headSha: string;
       /** `created` is `false` when a concurrent run submitted it. */
       review: { id: number; created: boolean };
+      /** Set once this run submitted the approval, if it still stands. */
+      outdatedReviews?: OutdatedApprovals;
     }
   | {
       /** What it approved changed meanwhile, so it dismissed the approval. */
@@ -148,6 +152,10 @@ const reviewBody = (headSha: string, { id, author, url }: CommandComment) =>
  * after it: when the head moved or a reason to ask for changes came up
  * meanwhile, the bot dismisses the approval. A redelivery makes up for that
  * when the run that submitted it failed before it could.
+ *
+ * Once it submitted an approval that still stands, it minimizes the bot's
+ * dismissed approvals before it as outdated; a failure to do so leaves the
+ * approval standing.
  */
 export const approveOnCommand = async (
   options: ApproveOnCommandOptions
@@ -230,18 +238,29 @@ export const approveOnCommand = async (
 
   // Also when a concurrent run submitted it: that run may fail before it
   // checks.
-  const reason = await withdrawOutdated(
+  const after = await readPullRequestState(options);
+
+  const reason = await withdrawOutdated(options, after, {
+    approvedSha: headSha,
+    reviewId: review.id,
+  });
+
+  if (reason !== undefined) {
+    return { headSha, reason, review, status: "withdrawn" };
+  }
+
+  const outdatedReviews = await minimizeOutdatedApprovals(
     options,
-    await readPullRequestState(options),
-    {
-      approvedSha: headSha,
-      reviewId: review.id,
-    }
+    after,
+    review
   );
 
-  return reason === undefined
-    ? { headSha, review, status: "approved" }
-    : { headSha, reason, review, status: "withdrawn" };
+  return {
+    headSha,
+    review,
+    ...(outdatedReviews !== undefined && { outdatedReviews }),
+    status: "approved",
+  };
 };
 
 /** The fields of a result to log. */
@@ -258,6 +277,9 @@ export const summarizeApproveOnCommandResult = (
 
   return {
     headSha: result.headSha,
+    ...summarizeOutdatedApprovals(
+      result.status === "approved" ? result.outdatedReviews : undefined
+    ),
     modelInvoked: false,
     reason: "reason" in result ? result.reason : undefined,
     review: review?.id,

@@ -118,7 +118,8 @@ export const createAgentAssistedPullRequestHandlers = ({
       try {
         shared ??= readShared();
         const summary = await evaluate(await shared);
-        // A failure to minimize the dismissed reviews leaves them dismissed.
+        // A failure to minimize the dismissed reviews leaves them dismissed,
+        // and a new approval standing.
         jobLog(
           summary.minimizeError === undefined ? "info" : "warn",
           `${subject} evaluated`,

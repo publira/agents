@@ -14,16 +14,19 @@ import {
   findObjection,
   findRefusal,
   findStandingApproval,
+  isDismissedApproval,
+  minimizeOutdatedApprovals,
   readPullRequestState,
   submitApproval,
+  summarizeOutdatedApprovals,
   withdrawalMessage,
 } from "./own-approval.ts";
 import type {
+  OutdatedApprovals,
   OwnApprovalOptions,
   OwnReview,
   PullRequestState,
 } from "./own-approval.ts";
-import { AGENT_DISCLOSURES_MARKER } from "./review-agent-disclosures.ts";
 
 const MARKER_START = "<!-- chachamaru:codex-review-approval ";
 
@@ -64,6 +67,8 @@ export type ApproveOnCodexReviewResult = {
       status: "approved";
       /** `created` is `false` when a concurrent run submitted it. */
       review: { id: number; created: boolean };
+      /** Set once this run submitted the approval, if it still stands. */
+      outdatedReviews?: OutdatedApprovals;
       summaryId: number;
     }
   | {
@@ -182,11 +187,8 @@ const isDismissedDeliberately = async (
   { pullRequest, reviews }: CodexReviewState
 ): Promise<boolean> => {
   const dismissed = reviews.filter(
-    ({ body, commitId, state }) =>
-      state === "DISMISSED" &&
-      commitId === pullRequest.headSha &&
-      // Its requests for changes; all its other reviews approve.
-      !body.startsWith(AGENT_DISCLOSURES_MARKER)
+    (review) =>
+      isDismissedApproval(review) && review.commitId === pullRequest.headSha
   );
 
   if (dismissed.length === 0) {
@@ -258,7 +260,9 @@ const reviewBody = (marker: string, headSha: string, summaryUrl: string) =>
  * for a run that failed before it could.
  *
  * Everything is read again right before the approval is submitted, and after
- * it, to dismiss it when what it relied on changed meanwhile.
+ * it, to dismiss it when what it relied on changed meanwhile. Once an approval
+ * it submitted still stands then, it minimizes the bot's dismissed approvals
+ * before it as outdated; a failure to do so leaves the approval standing.
  */
 export const approveOnCodexReview = async (
   options: ApproveOnCodexReviewOptions
@@ -336,13 +340,25 @@ export const approveOnCodexReview = async (
       id === review.id && reviewState === "APPROVED"
   );
 
-  return stands
-    ? { ...result, status: "approved" }
-    : {
-        ...result,
-        reason: after.withdrawn?.reason ?? "it was dismissed meanwhile",
-        status: "withdrawn",
-      };
+  if (!stands) {
+    return {
+      ...result,
+      reason: after.withdrawn?.reason ?? "it was dismissed meanwhile",
+      status: "withdrawn",
+    };
+  }
+
+  const outdatedReviews = await minimizeOutdatedApprovals(
+    options,
+    after.state,
+    review
+  );
+
+  return {
+    ...result,
+    ...(outdatedReviews !== undefined && { outdatedReviews }),
+    status: "approved",
+  };
 };
 
 /** The fields of a result to log. */
@@ -360,6 +376,9 @@ export const summarizeApproveOnCodexReviewResult = (
   return {
     codexSummary: "summaryId" in result ? result.summaryId : undefined,
     headSha: result.headSha,
+    ...summarizeOutdatedApprovals(
+      result.status === "approved" ? result.outdatedReviews : undefined
+    ),
     modelInvoked: false,
     reason: "reason" in result ? result.reason : undefined,
     review: review?.id,

@@ -1,9 +1,13 @@
-import { ensureReview } from "@publira/github";
+import { ensureReview, minimizeDismissedApprovals } from "@publira/github";
 import type { EnsureReviewResult, Octokit } from "@publira/github";
 import { evaluateAgentDisclosures } from "@publira/maintenance-policies";
 
+import { loggableFailure } from "#runtime/log.ts";
+import type { LogFields } from "#runtime/log.ts";
+
 import { readAgentAssistedPullRequest } from "./read-agent-assisted-pull-request.ts";
 import type { AgentAssistedPullRequest } from "./read-agent-assisted-pull-request.ts";
+import { AGENT_DISCLOSURES_MARKER } from "./review-agent-disclosures.ts";
 
 // What the jobs share that approve a pull request on somebody else's word: a
 // maintainer's command, or Codex's code review.
@@ -123,6 +127,14 @@ export const findStandingApproval = (
     : undefined;
 };
 
+/**
+ * Whether a review of the bot is an approval, on whatever grounds, that was
+ * dismissed. A dismissed review does not tell what it was, but all the bot's
+ * reviews approve, except for its requests for changes.
+ */
+export const isDismissedApproval = ({ body, state }: OwnReview): boolean =>
+  state === "DISMISSED" && !body.startsWith(AGENT_DISCLOSURES_MARKER);
+
 /** Why an approval of a commit is outdated, if the head moved from it. */
 export const describeMove = (
   { pullRequest }: PullRequestState,
@@ -199,6 +211,69 @@ export const submitApproval = async ({
 
     throw error;
   }
+};
+
+/**
+ * How many of the bot's dismissed approvals it minimized as outdated, or why
+ * it could not.
+ */
+export type OutdatedApprovals =
+  | { minimized: number }
+  | { error: string; status?: number };
+
+/**
+ * Minimizes the bot's dismissed approvals submitted before the one this run
+ * just submitted, on whatever grounds they were and whoever dismissed them, so
+ * that the timeline shows only the approval that counts. It returns
+ * `undefined`, and leaves them, unless the new approval still stands in the
+ * state read after its submission, and when a concurrent run submitted it,
+ * which minimizes them itself.
+ */
+export const minimizeOutdatedApprovals = async (
+  { octokit, owner, repo, pullNumber, botLogin }: OwnApprovalOptions,
+  { reviews }: PullRequestState,
+  review: EnsureReviewResult
+): Promise<OutdatedApprovals | undefined> => {
+  const stands = reviews.some(
+    ({ id, state }) => id === review.id && state === "APPROVED"
+  );
+
+  if (!review.created || !stands) {
+    return undefined;
+  }
+
+  try {
+    return {
+      minimized: await minimizeDismissedApprovals(octokit, {
+        changeRequestMarker: AGENT_DISCLOSURES_MARKER,
+        reviewId: review.id,
+        reviewer: botLogin,
+        owner,
+        pullNumber,
+        repo,
+      }),
+    };
+  } catch (error) {
+    // The approval stands; the bot's next one tries again.
+    return loggableFailure.safeParse(error).data ?? { error: "unknown" };
+  }
+};
+
+/** The fields to log of what became of the bot's dismissed approvals. */
+export const summarizeOutdatedApprovals = (
+  outdated: OutdatedApprovals | undefined
+): LogFields => {
+  const failure =
+    outdated !== undefined && "error" in outdated ? outdated : undefined;
+
+  return {
+    minimizeError: failure?.error,
+    minimizeErrorStatus: failure?.status,
+    minimizedReviews:
+      outdated !== undefined && "minimized" in outdated
+        ? outdated.minimized
+        : undefined,
+  };
 };
 
 /** The message the bot dismisses an approval of its own with. */
