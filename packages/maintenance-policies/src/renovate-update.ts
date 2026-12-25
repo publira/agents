@@ -59,7 +59,15 @@ export interface RenovateUpdate {
 
 export type RenovateUpdatesParseResult =
   | { result: "parsed"; updates: RenovateUpdate[] }
-  | { result: "invalid"; reason: string };
+  | {
+      result: "invalid";
+      reason: string;
+      /**
+       * What to say in place of `reason` where the body must not be quoted,
+       * when `reason` can quote it.
+       */
+      publicReason?: string;
+    };
 
 // Renovate may write `null` for a field the update does not have, such as a
 // digest; it means the same as leaving the field out.
@@ -187,6 +195,8 @@ export const parseRenovateUpdates = (
 
     if (!parsed.success) {
       return {
+        // The issues name the keys that the schema does not know.
+        publicReason: "update metadata does not parse",
         reason: `update metadata does not parse: ${parsed.error.issues
           .map(({ message, path }) =>
             path.length === 0 ? message : `${path.join(".")} ${message}`

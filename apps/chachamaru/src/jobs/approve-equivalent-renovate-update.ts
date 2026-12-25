@@ -69,7 +69,8 @@ export interface ConditionResult {
   detail: string;
   /**
    * What to say in place of `detail` where others than the bot's operators
-   * read it, when `detail` names another repository that is private.
+   * read it, when `detail` names another repository that is private or can
+   * quote the pull request.
    */
   publicDetail?: string;
 }
@@ -853,7 +854,13 @@ const evaluateConditions = async (
   const parsed = parseRenovateUpdates(pullRequest.body ?? "");
 
   if (parsed.result === "invalid") {
-    record("metadata", { detail: parsed.reason, passed: false });
+    record("metadata", {
+      detail: parsed.reason,
+      passed: false,
+      ...(parsed.publicReason !== undefined && {
+        publicDetail: parsed.publicReason,
+      }),
+    });
 
     return { conditions };
   }
@@ -1077,8 +1084,9 @@ export const approveEquivalentRenovateUpdate = async ({
 };
 
 /**
- * A result whose conditions name no other repository that is private, to tell
- * on the pull request. Only the bot's log holds the rest.
+ * A result whose conditions name no other repository that is private and quote
+ * nothing of the pull request, to tell on it. Only the bot's log holds the
+ * rest.
  */
 export const withPublicDetails = (
   result: ApproveEquivalentRenovateUpdateResult

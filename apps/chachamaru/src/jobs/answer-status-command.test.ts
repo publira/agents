@@ -103,6 +103,20 @@ describe(answerStatusCommand, () => {
     );
   });
 
+  it("does not quote the metadata of a Renovate pull request", async () => {
+    const github = setup();
+    const metadata = Buffer.from('{"secret-key":"x"}').toString("base64");
+    github.pull.author = "renovate[bot]";
+    github.pull.body = `<!-- publira-renovate-update ${metadata} -->`;
+
+    await github.run();
+
+    expect(github.answer()).toContain(
+      "The condition `metadata` does not hold: `update metadata does not parse`."
+    );
+    expect(github.answer()).not.toContain("secret-key");
+  });
+
   it("tells that the bot leaves a head whose approval was dismissed", async () => {
     const github = setup([{ state: "DISMISSED" }]);
     github.pull.author = "renovate[bot]";
