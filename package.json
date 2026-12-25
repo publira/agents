@@ -22,7 +22,7 @@
     "oxlint": "1.99.0",
     "turbo": "2.11.17",
     "typescript": "catalog:",
-    "ultracite": "8.4.0"
+    "ultracite": "8.4.1"
   },
   "devEngines": {
     "runtime": {
