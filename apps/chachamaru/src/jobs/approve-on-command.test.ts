@@ -178,6 +178,11 @@ describe(approveOnCommand, () => {
       { messages: [`feat: x\n\n${DISCLOSURE}`] },
       "the Assisted-by trailers of its description differ from those of its commits",
     ],
+    [
+      "a title that breaks a rule of commitlint",
+      { title: "Add a check" },
+      "its title and description would not pass commitlint as the squash commit",
+    ],
   ])("refuses %s", async (_label, pull, reason) => {
     const github = fakePullRequest();
     Object.assign(github.pull, pull);

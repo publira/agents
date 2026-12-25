@@ -22,6 +22,9 @@ const SUMMARY_URL = "https://github.com/publira/agents/pull/70#issuecomment-60";
 const MISMATCH =
   "the Assisted-by trailers of its description differ from those of its commits";
 
+const BROKEN_MESSAGE =
+  "its title and description would not pass commitlint as the squash commit";
+
 const CODEX = {
   __typename: "Bot",
   databaseId: 199_175_422,
@@ -197,6 +200,11 @@ describe(approveOnCodexReview, () => {
       "undisclosed agents",
       { messages: [`feat: x\n\n${DISCLOSURE}`] },
       MISMATCH,
+    ],
+    [
+      "a title that breaks a rule of commitlint",
+      { title: "Add a check" },
+      BROKEN_MESSAGE,
     ],
   ])("refuses %s", async (_label, pull, reason) => {
     const github = fakePullRequest();
@@ -423,6 +431,13 @@ describe(approveOnCodexReview, () => {
         pull.messages = [`feat: x\n\n${DISCLOSURE}`];
       },
       MISMATCH,
+    ],
+    [
+      "the title stops passing commitlint",
+      ({ pull }) => {
+        pull.title = "Add a check";
+      },
+      BROKEN_MESSAGE,
     ],
   ])(
     "submits nothing when %s before the submission, and takes the approval back after it",

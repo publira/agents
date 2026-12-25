@@ -8,6 +8,8 @@ import type { ConfigFileReading } from "@publira/maintenance-policies";
 
 import { readAgentAssistedPullRequest } from "./read-agent-assisted-pull-request.ts";
 import type { AgentAssistedPullRequest } from "./read-agent-assisted-pull-request.ts";
+import { readSquashCommit } from "./read-squash-commit.ts";
+import type { SquashCommitReading } from "./read-squash-commit.ts";
 
 /**
  * What the bot reads of a pull request to decide whether to request changes,
@@ -20,9 +22,14 @@ export interface ReviewedPullRequest extends AgentAssistedPullRequest {
   listedFileCount: number;
   /** Those of `files` that configure the bot, as they are at the head. */
   configFiles: ConfigFileReading[];
+  /** What commitlint makes of the commit a squash merge would write. */
+  squashCommit: SquashCommitReading;
 }
 
-/** Reads a pull request, its commits, and the bot's own files it changes. */
+/**
+ * Reads a pull request, its commits, the bot's own files it changes, and what
+ * a squash merge would make of it.
+ */
 export const readReviewedPullRequest = async (
   octokit: Octokit,
   location: PullRequestLocation
@@ -43,27 +50,31 @@ export const readReviewedPullRequest = async (
     .filter(({ status }) => status !== "removed")
     .map(({ filename }) => filename);
 
-  const configFiles = await Promise.all(
-    files
-      .filter(isConfigFilePath)
-      .map(async (path): Promise<ConfigFileReading> => ({
-        // The repository a pull request is opened against also holds the
-        // commits of a fork's.
-        ...(await readBoundedRepositoryFile(octokit, {
-          maxBytes: MAX_CONFIG_FILE_BYTES,
-          ref: pullRequest.headSha,
-          owner,
+  const [squashCommit, configFiles] = await Promise.all([
+    readSquashCommit(octokit, location, pullRequest),
+    Promise.all(
+      files
+        .filter(isConfigFilePath)
+        .map(async (path): Promise<ConfigFileReading> => ({
+          // The repository a pull request is opened against also holds the
+          // commits of a fork's.
+          ...(await readBoundedRepositoryFile(octokit, {
+            maxBytes: MAX_CONFIG_FILE_BYTES,
+            ref: pullRequest.headSha,
+            owner,
+            path,
+            repo,
+          })),
           path,
-          repo,
-        })),
-        path,
-      }))
-  );
+        }))
+    ),
+  ]);
 
   return {
     ...pullRequest,
     configFiles,
     files,
     listedFileCount: listed.length,
+    squashCommit,
   };
 };

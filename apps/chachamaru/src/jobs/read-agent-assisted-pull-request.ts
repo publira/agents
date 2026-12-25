@@ -10,6 +10,7 @@ export interface AgentAssistedPullRequest {
   draft: boolean;
   /** The login of its author. */
   author: string | undefined;
+  title: string;
   body: string;
   headSha: string;
   /** Its branch, unset once the repository that held it is deleted. */
@@ -64,5 +65,6 @@ export const readAgentAssistedPullRequest = async (
     headSha: data.head.sha,
     labels: data.labels.map(({ name }) => name),
     open: data.state === "open",
+    title: data.title,
   };
 };
