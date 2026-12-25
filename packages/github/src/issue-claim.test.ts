@@ -5,7 +5,7 @@ import { fakeGitHub } from "./fake-github.ts";
 import type { FakeRoute, Json } from "./fake-github.ts";
 import {
   getIssueClaim,
-  hasOpenClosingPullRequest,
+  getIssueClaimDetails,
   listAssignedIssues,
   listIssueTimeline,
   releaseIssueClaim,
@@ -121,6 +121,7 @@ describe(listIssueTimeline, () => {
           created_at: at,
           event: "commented",
           id: 2,
+          updated_at: "2026-12-02T00:00:00Z",
           user: { login: "octocat" },
         },
         {
@@ -140,6 +141,7 @@ describe(listIssueTimeline, () => {
       at: new Date(at),
       comment: undefined,
       pullRequestUpdatedAt: undefined,
+      updatedAt: undefined,
     };
 
     await expect(listIssueTimeline(octokit, location)).resolves.toStrictEqual([
@@ -148,6 +150,7 @@ describe(listIssueTimeline, () => {
         ...entry,
         comment: { author: "octocat", body: "On it.", id: 2 },
         event: "commented",
+        updatedAt: new Date("2026-12-02T00:00:00Z"),
       },
       {
         ...entry,
@@ -159,21 +162,40 @@ describe(listIssueTimeline, () => {
   });
 });
 
-describe(hasOpenClosingPullRequest, () => {
+const readDetails = (issueDetails: Json) => {
+  const { octokit } = setup({
+    "POST /graphql": { data: { repository: { issue: issueDetails } } },
+  });
+
+  return getIssueClaimDetails(octokit, location);
+};
+
+describe(getIssueClaimDetails, () => {
   it.each<[boolean, Json]>([
     [true, { nodes: [null, { state: "OPEN" }] }],
     [false, { nodes: [{ state: "MERGED" }] }],
     [false, null],
-  ])("tells %s", async (expected, closedByPullRequestsReferences) => {
-    const { octokit } = setup({
-      "POST /graphql": {
-        data: { repository: { issue: { closedByPullRequestsReferences } } },
-      },
-    });
+  ])(
+    "tells %s for an open pull request that closes the issue",
+    async (expected, closedByPullRequestsReferences) => {
+      await expect(
+        readDetails({ lastEditedAt: null, closedByPullRequestsReferences })
+      ).resolves.toStrictEqual({
+        bodyEditedAt: undefined,
+        hasClosingPullRequest: expected,
+      });
+    }
+  );
 
-    await expect(hasOpenClosingPullRequest(octokit, location)).resolves.toBe(
-      expected
-    );
+  it("reads when the description was last edited", async () => {
+    await expect(
+      readDetails({
+        closedByPullRequestsReferences: null,
+        lastEditedAt: "2026-12-02T00:00:00Z",
+      })
+    ).resolves.toMatchObject({
+      bodyEditedAt: new Date("2026-12-02T00:00:00Z"),
+    });
   });
 });
 

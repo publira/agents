@@ -13,8 +13,9 @@ export const STALE_CLAIM_ANSWER_DAYS = 7;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 // GitHub sets an issue's last update when a comment is posted, but not
-// necessarily to the same second.
-const OWN_UPDATE_MS = 60_000;
+// necessarily to the same second. Kept short, because an update by someone
+// else in this time shows only when something else than the issue tells of it.
+const OWN_UPDATE_MS = 10_000;
 
 const ASKED_MARKER_START = "<!-- chachamaru:stale-claim-asked ";
 
@@ -45,6 +46,8 @@ export interface ClaimTimelineEntry {
   /** What happened, as the REST API names it, such as `assigned`. */
   event: string;
   at: Date;
+  /** When it was last edited, for a comment. */
+  updatedAt?: Date;
   /** The comment, when the entry is one. */
   comment?: { id: number; author?: string; body: string };
   /** When the pull request that refers to the issue was last updated. */
@@ -58,6 +61,8 @@ export interface StaleClaimInput {
   timeline: readonly ClaimTimelineEntry[];
   /** Whether an open pull request, a draft included, will close it. */
   hasClosingPullRequest: boolean;
+  /** When its description was last edited, unset when nobody did. */
+  bodyEditedAt?: Date;
   /** The login whose comments ask and release. */
   author: string;
   now: Date;
@@ -173,16 +178,22 @@ const findUnclaimedReason = ({
   return subIssues > 0 ? "its status follows its sub-issues" : undefined;
 };
 
+/** Whether an issue claims that somebody works on it. */
+export const isIssueClaimed = (issue: ClaimedIssue): boolean =>
+  findUnclaimedReason(issue) === undefined;
+
 /**
- * Whether an issue, from the listing alone, may have to be asked about or
- * released, so that its timeline is worth reading. The bot's own comment
- * updates an issue too, so one it asked about comes up again once the answer
- * is due, a day of tolerance included for the time of day of each run.
+ * Whether a claimed issue was last updated so long ago that it is likely to
+ * be asked about or released, a day of tolerance included for the time of
+ * day of each run. It says which issues to evaluate first, not which to leave
+ * out: the bot's comment on a release that then failed updates an issue too.
  */
-export const mayBeStaleClaim = (issue: ClaimedIssue, now: Date): boolean =>
-  findUnclaimedReason(issue) === undefined &&
+export const isLongUnchanged = (
+  issue: Pick<ClaimedIssue, "updatedAt">,
+  now: Date
+): boolean =>
   now.getTime() - issue.updatedAt.getTime() >=
-    (Math.min(STALE_CLAIM_DAYS, STALE_CLAIM_ANSWER_DAYS) - 1) * DAY_MS;
+  (Math.min(STALE_CLAIM_DAYS, STALE_CLAIM_ANSWER_DAYS) - 1) * DAY_MS;
 
 /** Whether an entry is a comment of the bot on the claim itself. */
 const isClaimComment = (
@@ -195,13 +206,14 @@ const isClaimComment = (
 
 /**
  * When something last happened on an issue, in milliseconds since the epoch:
- * an entry of its timeline, an update of a pull request that refers to it, or
- * any other update of the issue. The timeline has no entry for a change of
- * status, which only the issue's last update tells of. That update does not
- * count when one of the bot's own comments on the claim explains it.
+ * an entry of its timeline, an edit of a comment or the description, an update
+ * of a pull request that refers to it, or any other update of the issue. The
+ * timeline has no entry for a change of status, which only the issue's last
+ * update tells of. That update does not count when one of the bot's own
+ * comments on the claim explains it.
  */
 const findLastActivity = (
-  { issue, timeline, author }: StaleClaimInput,
+  { issue, timeline, bodyEditedAt, author }: StaleClaimInput,
   request: StaleClaimRequest | undefined
 ): number => {
   const times = timeline
@@ -209,11 +221,13 @@ const findLastActivity = (
       (entry) =>
         !isClaimComment(entry, author) && !PASSIVE_EVENTS.has(entry.event)
     )
-    .flatMap(({ at, pullRequestUpdatedAt }) => [
+    .flatMap(({ at, pullRequestUpdatedAt, updatedAt }) => [
       at.getTime(),
+      updatedAt?.getTime() ?? 0,
       pullRequestUpdatedAt?.getTime() ?? 0,
     ]);
 
+  const lastKnown = Math.max(bodyEditedAt?.getTime() ?? 0, ...times);
   const updatedAt = issue.updatedAt.getTime();
 
   const lastOwn = Math.max(
@@ -224,8 +238,8 @@ const findLastActivity = (
   );
 
   return request !== undefined && updatedAt <= lastOwn + OWN_UPDATE_MS
-    ? Math.max(0, ...times)
-    : Math.max(updatedAt, ...times);
+    ? lastKnown
+    : Math.max(updatedAt, lastKnown);
 };
 
 /**

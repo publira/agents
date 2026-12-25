@@ -107,11 +107,15 @@ export {
   setIssueType,
 } from "./issue-metadata.ts";
 
-export type { IssueClaim, IssueTimelineEntry } from "./issue-claim.ts";
+export type {
+  IssueClaim,
+  IssueClaimDetails,
+  IssueTimelineEntry,
+} from "./issue-claim.ts";
 
 export {
   getIssueClaim,
-  hasOpenClosingPullRequest,
+  getIssueClaimDetails,
   listAssignedIssues,
   listIssueTimeline,
   releaseIssueClaim,

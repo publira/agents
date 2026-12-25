@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   evaluateStaleClaim,
-  mayBeStaleClaim,
+  isIssueClaimed,
+  isLongUnchanged,
   staleClaimAskedComment,
   staleClaimReleasedComment,
 } from "./stale-claim.ts";
@@ -101,7 +102,7 @@ describe(evaluateStaleClaim, () => {
   ])("leaves an issue when %s", (reason, issue) => {
     expect(evaluate({ issue })).toMatchObject({ action: "leave", reason });
     expect(evaluateAsked([], issue)).toMatchObject({ action: "leave", reason });
-    expect(mayBeStaleClaim({ ...claimed, ...issue }, ASKED_AT)).toBeFalsy();
+    expect(isIssueClaimed({ ...claimed, ...issue })).toBeFalsy();
   });
 
   it("leaves an issue that an open pull request closes", () => {
@@ -234,6 +235,35 @@ describe(evaluateStaleClaim, () => {
     ).toMatchObject({ action: "leave", activityAt: ASKED_AT });
   });
 
+  it("takes an edit of the description right after its comment for an answer", () => {
+    const editedAt = new Date(ASKED_AT.getTime() + 1000);
+
+    expect(
+      evaluate({
+        bodyEditedAt: editedAt,
+        issue: { updatedAt: editedAt },
+        now: RELEASE_RUN,
+        timeline: [assigned, asked],
+      })
+    ).toMatchObject({ action: "leave", activityAt: editedAt });
+  });
+
+  it("takes an edit of a comment right after its own for an answer", () => {
+    const editedAt = new Date(ASKED_AT.getTime() + 1000);
+
+    expect(
+      evaluateAsked(
+        [
+          {
+            ...commentBy("octocat", "On it.", CLAIMED_AT, 2),
+            updatedAt: editedAt,
+          },
+        ],
+        { updatedAt: editedAt }
+      )
+    ).toMatchObject({ action: "leave", activityAt: editedAt });
+  });
+
   it("asks again when the issue is quiet again after an answer", () => {
     expect(
       evaluate({
@@ -269,16 +299,20 @@ describe(evaluateStaleClaim, () => {
   });
 });
 
-describe(mayBeStaleClaim, () => {
-  it("lists an issue again on the day the bot named, earlier in the day", () => {
-    expect(
-      mayBeStaleClaim({ ...claimed, updatedAt: ASKED_AT }, RELEASE_RUN)
-    ).toBeTruthy();
+describe(isIssueClaimed, () => {
+  it("accepts an open issue that is assigned and In progress", () => {
+    expect(isIssueClaimed(claimed)).toBeTruthy();
+  });
+});
+
+describe(isLongUnchanged, () => {
+  it("accepts an issue on the day the bot named, earlier in the day", () => {
+    expect(isLongUnchanged({ updatedAt: ASKED_AT }, RELEASE_RUN)).toBeTruthy();
   });
 
-  it("leaves out an issue updated in the last days", () => {
+  it("refuses an issue updated in the last days", () => {
     expect(
-      mayBeStaleClaim(claimed, new Date("2026-12-06T00:00:00Z"))
+      isLongUnchanged(claimed, new Date("2026-12-06T00:00:00Z"))
     ).toBeFalsy();
   });
 });

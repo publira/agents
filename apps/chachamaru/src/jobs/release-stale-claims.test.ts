@@ -25,6 +25,16 @@ interface FakeComment {
   user: { login: string };
 }
 
+interface FakeState {
+  now: Date;
+  /** When the description was last edited. */
+  bodyEditedAt: string | null;
+  /** Runs after a comment is posted, before anything else is read. */
+  onComment: () => void;
+  /** Fails the update of an issue. */
+  refuseUpdate: boolean;
+}
+
 const storedIssue = (number = 51) => ({
   assignees: [{ login: "octocat" }],
   repository_url: "https://api.github.com/repos/publira/agents",
@@ -47,11 +57,10 @@ const setup = ({
   const comments: FakeComment[] = [];
   const writes: string[] = [];
 
-  const state = {
+  const state: FakeState = {
     now: ASK_RUN,
-    /** Runs after a comment is posted, before anything else is read. */
-    onComment: (): void => undefined,
-    /** Fails the update of an issue. */
+    bodyEditedAt: null,
+    onComment: () => {},
     refuseUpdate: false,
   };
 
@@ -89,6 +98,7 @@ const setup = ({
             repository: {
               issue: {
                 closedByPullRequestsReferences: { nodes: closingPullRequests },
+                lastEditedAt: state.bodyEditedAt,
               },
             },
           },
@@ -232,6 +242,21 @@ describe(releaseStaleClaim, () => {
 
     await expect(github.run(RELEASE_RUN)).resolves.toMatchObject({
       comment: { created: true },
+      status: "left",
+    });
+    expect(github.issues).toMatchObject([storedAssignees]);
+  });
+
+  it("leaves the issue to someone who edits its description meanwhile", async () => {
+    const github = setup();
+    await github.run(ASK_RUN);
+
+    github.state.onComment = () => {
+      github.state.bodyEditedAt = RELEASE_RUN.toISOString();
+    };
+
+    await expect(github.run(RELEASE_RUN)).resolves.toMatchObject({
+      idleDays: 0,
       status: "left",
     });
     expect(github.issues).toMatchObject([storedAssignees]);
@@ -381,20 +406,21 @@ describe(releaseStaleClaimsEverywhere, () => {
     };
   };
 
-  it("evaluates only the issues that may claim work nobody is doing", async () => {
+  it("evaluates only the claimed issues, the long unchanged ones first", async () => {
     const { evaluated, log } = await sweep([
+      // Such as one whose release failed after its comment.
+      { ...storedIssue(4), updated_at: "2026-12-08T00:00:00Z" },
       storedIssue(1),
       { ...storedIssue(2), sub_issues_summary: { total: 1 } },
       { ...storedIssue(3), status: { category: "started", name: "In review" } },
-      { ...storedIssue(4), updated_at: "2026-12-08T00:00:00Z" },
       { ...storedIssue(5), assignees: [] },
     ]);
 
-    expect(evaluated).toStrictEqual([1]);
+    expect(evaluated).toStrictEqual([1, 4]);
     expect(log).toHaveBeenLastCalledWith(
       "info",
       "Issue claims evaluated",
-      expect.objectContaining({ candidates: 1, evaluated: 1 })
+      expect.objectContaining({ candidates: 2, evaluated: 2 })
     );
   });
 

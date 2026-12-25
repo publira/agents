@@ -169,9 +169,9 @@ GitHub clears an issue's field values when it is sent an empty list of them, eve
 
 ### Stale claims
 
-The job that releases the issues nobody works on (`src/jobs/release-stale-claims.ts`) decides with `evaluateStaleClaim` in `@publira/maintenance-policies`. GitHub's timeline has no entry for a change of an issue's status, which only the issue's last update shows, and that update does not say who made it. Whatever the timeline does not explain therefore counts as activity, and only the bot's own comments on the claim, recognized by their markers, do not. A new comment of this job needs a marker that `isClaimComment` knows, or it answers the bot's own question. A mention adds entries on behalf of whoever is mentioned (`PASSIVE_EVENTS`), which are no activity either.
+The job that releases the issues nobody works on (`src/jobs/release-stale-claims.ts`) decides with `evaluateStaleClaim` in `@publira/maintenance-policies`. GitHub's timeline has no entry for a change of an issue's status, which only the issue's last update shows, and that update does not say who made it. Whatever the timeline does not explain therefore counts as activity, and only the bot's own comments on the claim, recognized by their markers, do not. An update by someone else in the seconds after such a comment is hidden by it, so read what the timeline leaves out, such as an edit of the description, by itself. A new comment of this job needs a marker that `isClaimComment` knows, or it answers the bot's own question. A mention adds entries on behalf of whoever is mentioned (`PASSIVE_EVENTS`), which are no activity either.
 
-Read the issue after its timeline and its pull requests, so that its last update shows what those reads missed. The bot releases an issue only on a day a comment named. Keep `mayBeStaleClaim`, which only the listing decides, wide enough that an issue the bot asked about comes up again on that day.
+Read the issue after its timeline and its pull requests, so that its last update shows what those reads missed. The bot releases an issue only on a day a comment named. The time of an issue's last update orders the issues of a run and must not leave one out: the comment on a release that then failed updates the issue too, and the next run has to find it.
 
 ### Review size
 

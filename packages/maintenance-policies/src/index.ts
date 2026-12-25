@@ -297,7 +297,8 @@ export type {
 export {
   CLAIMED_ISSUE_STATUS,
   evaluateStaleClaim,
-  mayBeStaleClaim,
+  isIssueClaimed,
+  isLongUnchanged,
   RELEASED_ISSUE_STATUS,
   STALE_CLAIM_ANSWER_DAYS,
   STALE_CLAIM_DAYS,

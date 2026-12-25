@@ -3,7 +3,7 @@ import { randomInt } from "node:crypto";
 import {
   ensureIssueComment,
   getIssueClaim,
-  hasOpenClosingPullRequest,
+  getIssueClaimDetails,
   listAppRepositories,
   listAssignedIssues,
   listIssueTimeline,
@@ -17,7 +17,8 @@ import type {
 } from "@publira/github";
 import {
   evaluateStaleClaim,
-  mayBeStaleClaim,
+  isIssueClaimed,
+  isLongUnchanged,
   RELEASED_ISSUE_STATUS,
   staleClaimAskedComment,
   staleClaimAskedMarker,
@@ -76,9 +77,9 @@ const evaluate = async ({
 > => {
   const location = { issueNumber, owner, repo };
 
-  const [timeline, hasClosingPullRequest] = await Promise.all([
+  const [timeline, details] = await Promise.all([
     listIssueTimeline(octokit, location),
-    hasOpenClosingPullRequest(octokit, location),
+    getIssueClaimDetails(octokit, location),
   ]);
 
   // Read last: its last update tells of what happened since the other reads.
@@ -89,8 +90,8 @@ const evaluate = async ({
     : {
         assignees: issue.assignees,
         verdict: evaluateStaleClaim({
+          ...details,
           author,
-          hasClosingPullRequest,
           issue,
           now,
           timeline,
@@ -213,6 +214,16 @@ export const STALE_CLAIMS_LIMIT = 25;
 // What one evaluation may take, most of it waiting for a slow GitHub.
 const EVALUATION_MS = 180_000;
 
+/** Starts a list at a random one, so that each has its turn at being first. */
+const rotate = <T>(
+  items: readonly T[],
+  random: (max: number) => number
+): T[] => {
+  const start = items.length === 0 ? 0 : random(items.length);
+
+  return [...items.slice(start), ...items.slice(0, start)];
+};
+
 export interface ReleaseStaleClaimsEverywhereOptions {
   app: GitHubApp;
   log: Log;
@@ -232,11 +243,13 @@ export interface ReleaseStaleClaimsEverywhereOptions {
 }
 
 /**
- * Runs {@link releaseStaleClaim} on the open issues that may claim work
- * nobody is doing in every unarchived repository the App is installed on, at
- * most `limit` of them. It starts at a random one, so that issues that are
- * left or fail every time do not keep the others from their turn. A
- * repository or an issue that fails is logged, and the others still run.
+ * Runs {@link releaseStaleClaim} on the open issues that somebody claims in
+ * every unarchived repository the App is installed on, at most `limit` of
+ * them. The ones unchanged for days come first, and then the others, among
+ * which a release may be that failed after its comment. It starts at a random
+ * one of each, so that issues that are left or fail every time do not keep
+ * the others from their turn. A repository or an issue that fails is logged,
+ * and the others still run.
  */
 export const releaseStaleClaimsEverywhere = async ({
   app,
@@ -268,9 +281,11 @@ export const releaseStaleClaimsEverywhere = async ({
             repository
           );
 
-          return issues
-            .filter((issue) => mayBeStaleClaim(issue, new Date(now())))
-            .map(({ issueNumber }) => ({ issueNumber, repository }));
+          return issues.filter(isIssueClaimed).map((issue) => ({
+            issueNumber: issue.issueNumber,
+            longUnchanged: isLongUnchanged(issue, new Date(now())),
+            repository,
+          }));
         } catch (error) {
           logFor(repository)("error", "Assigned issues not listed", {
             ...loggableFailure.safeParse(error).data,
@@ -283,11 +298,16 @@ export const releaseStaleClaimsEverywhere = async ({
   );
 
   const candidates = found.flat();
-  const start = candidates.length === 0 ? 0 : random(candidates.length);
 
   const picked = [
-    ...candidates.slice(start),
-    ...candidates.slice(0, start),
+    ...rotate(
+      candidates.filter(({ longUnchanged }) => longUnchanged),
+      random
+    ),
+    ...rotate(
+      candidates.filter(({ longUnchanged }) => !longUnchanged),
+      random
+    ),
   ].slice(0, limit);
 
   let evaluated = 0;

@@ -24,6 +24,8 @@ export interface IssueTimelineEntry {
   /** What happened, as the REST API names it, such as `assigned`. */
   event: string;
   at: Date;
+  /** When it was last edited, for a comment. */
+  updatedAt?: Date;
   /** The comment, when the entry is one. */
   comment?: { id: number; author?: string; body: string };
   /** When the pull request that refers to the issue was last updated. */
@@ -118,6 +120,7 @@ const timelineEntry = z.object({
         .nullish(),
     })
     .nullish(),
+  updated_at: z.string().nullish(),
   user: z.object({ login: z.string() }).nullish(),
 });
 
@@ -137,42 +140,64 @@ export const listIssueTimeline = async (
   return z
     .array(timelineEntry)
     .parse(entries)
-    .map(({ body, created_at: createdAt, event, id, source, user }) => ({
+    .map(({ created_at: createdAt, updated_at: updatedAt, ...entry }) => ({
       at: new Date(createdAt),
       comment:
-        event === "commented" && id !== undefined
-          ? { author: user?.login, body: body ?? "", id }
+        entry.event === "commented" && entry.id !== undefined
+          ? {
+              author: entry.user?.login,
+              body: entry.body ?? "",
+              id: entry.id,
+            }
           : undefined,
+      event: entry.event,
       pullRequestUpdatedAt:
-        source?.issue?.pull_request === undefined
+        entry.source?.issue?.pull_request === undefined
           ? undefined
-          : new Date(source.issue.updated_at),
-      event,
+          : new Date(entry.source.issue.updated_at),
+      updatedAt:
+        updatedAt === null || updatedAt === undefined
+          ? undefined
+          : new Date(updatedAt),
     }));
 };
 
-const closingPullRequests = z.object({
+/** What only the GraphQL API tells of an issue that somebody claims. */
+export interface IssueClaimDetails {
+  /**
+   * Whether merging an open pull request, a draft included, will close it: one
+   * that says so in its description, or that someone linked by hand.
+   */
+  hasClosingPullRequest: boolean;
+  /** When its description was last edited, unset when nobody did. */
+  bodyEditedAt?: Date;
+}
+
+const claimDetails = z.object({
   repository: z.object({
     issue: z.object({
       closedByPullRequestsReferences: z
         .object({ nodes: z.array(z.object({ state: z.string() }).nullable()) })
         .nullable(),
+      lastEditedAt: z.string().nullable(),
     }),
   }),
 });
 
 /**
- * Tells whether merging an open pull request, a draft included, will close an
- * issue: one that says so in its description, or that someone linked by hand.
+ * Reads what the REST API does not tell of an issue: whether an open pull
+ * request will close it, and when its description was last edited, of which
+ * its timeline has no entry.
  */
-export const hasOpenClosingPullRequest = async (
+export const getIssueClaimDetails = async (
   octokit: Octokit,
   { owner, repo, issueNumber }: IssueLocation
-): Promise<boolean> => {
+): Promise<IssueClaimDetails> => {
   const response = await octokit.graphql(
     `query ($owner: String!, $repo: String!, $number: Int!) {
       repository(owner: $owner, name: $repo) {
         issue(number: $number) {
+          lastEditedAt
           closedByPullRequestsReferences(first: 100, includeClosedPrs: false) {
             nodes { state }
           }
@@ -182,11 +207,15 @@ export const hasOpenClosingPullRequest = async (
     { number: issueNumber, owner, repo }
   );
 
-  const { issue } = closingPullRequests.parse(response).repository;
+  const { issue } = claimDetails.parse(response).repository;
 
-  return (issue.closedByPullRequestsReferences?.nodes ?? []).some(
-    (pullRequest) => pullRequest?.state === "OPEN"
-  );
+  return {
+    bodyEditedAt:
+      issue.lastEditedAt === null ? undefined : new Date(issue.lastEditedAt),
+    hasClosingPullRequest: (
+      issue.closedByPullRequestsReferences?.nodes ?? []
+    ).some((pullRequest) => pullRequest?.state === "OPEN"),
+  };
 };
 
 /**
