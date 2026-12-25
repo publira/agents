@@ -164,8 +164,6 @@ const localSandbox = ({
       value.replaceAll(SANDBOX_WORKTREE, worktree);
 
     return {
-      denyNetwork: () =>
-        Promise.reject(new Error("The regeneration keeps the network")),
       run(command) {
         commands.push(command);
         const args = (command.args ?? []).map(localize);
@@ -201,11 +199,6 @@ const localSandbox = ({
           stdout: result.stdout,
         });
       },
-      stopsAt: Number.POSITIVE_INFINITY,
-      writeFile: () =>
-        Promise.reject(
-          new Error("The regeneration writes no file through the sandbox")
-        ),
     };
   };
 

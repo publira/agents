@@ -4,7 +4,14 @@ Conventions for Chachamaru, the maintenance bot, on top of the repository's [AGE
 
 ## Overview
 
-Chachamaru is an eve app deployed to Vercel. It hosts GitHub-facing maintenance jobs and uses eve where agentic behavior helps, while deterministic jobs run without invoking a model. `agent/` is the eve agent (model, instructions, channels, tools); `src/jobs/` holds the deterministic jobs.
+Chachamaru is an eve app deployed to Vercel. It hosts GitHub-facing maintenance jobs and uses eve where agentic behavior helps, while deterministic jobs run without invoking a model. `agent/` is the eve agent (model, instructions, channels, hooks, tools, sandbox); `src/jobs/` holds the deterministic jobs.
+
+Where a module goes depends on what it needs:
+
+- `packages/*` of the workspace: what needs neither the app nor eve, which is access to GitHub and the registries, and the policies, which are pure functions.
+- `src/`: what the bot does, as functions that get their clients, sandbox, and session record as arguments. It never imports from `agent/`, so its tests need no running eve session.
+- `agent/`: the files eve finds by their place, which connect `src/` to eve and hold no decision of a job.
+- `agent/lib/`: what several of those files share about an eve session, such as its state, what it is for, and how it starts. eve does not discover anything there. Each job that runs in sessions has a directory of its own, such as `agent/lib/lint-fix/`, and only what several jobs share sits in `agent/lib/` itself.
 
 The rest of `src/` is grouped by what a module works with, and nothing sits in `src/` itself:
 
@@ -14,14 +21,15 @@ The rest of `src/` is grouped by what a module works with, and nothing sits in `
 - `src/sandbox/`: the Vercel Sandboxes the jobs create, and reading what came out of them;
 - `src/runtime/`: what the deployment provides, its GitHub App, its switches, and its log.
 
-Each directory has a subpath import in `package.json`, such as `#jobs/*` for `./src/jobs/*`, so a module outside it imports `#jobs/evaluate-renovate-update.ts`. A new directory gets one too.
+Each directory has a subpath import in `package.json`, such as `#jobs/*` for `./src/jobs/*`, so a module outside it imports `#jobs/evaluate-renovate-update.ts`. A new directory gets one too. `#agent/*` covers all of `agent/`.
 
 ## Deterministic jobs and the agent
 
-A job is a plain async function in `src/jobs/`. It takes its clients (an Octokit, registry options, the current time, the model step it may ask) as arguments, so tests pass fakes and nothing in it starts an eve session or calls a model of its own accord. Two things can call it:
+A job is a plain async function in `src/jobs/`. It takes its clients (an Octokit, registry options, the current time, the model step it may ask) as arguments, so tests pass fakes and nothing in it starts an eve session or calls a model of its own accord. Three things can call it:
 
 - an eve tool in `agent/tools/`, when the model should decide when to run it;
-- an eve schedule handler (`defineSchedule` with `run`), which can call the job directly instead of sending a prompt to the agent.
+- an eve schedule handler (`defineSchedule` with `run`), which can call the job directly instead of sending a prompt to the agent;
+- an eve hook in `agent/hooks/`, for the steps around the model in a session, as in the [lint fix](#lint-fix-sessions).
 
 Keep the decision logic in the job and the packages, not in the tool or the prompt.
 
@@ -41,17 +49,31 @@ Run this from the repository root, once the packages are built:
 
 eve is in preview and changes quickly. Read the docs bundled with the installed version in `node_modules/eve/docs/` (start with `README.md`) before authoring tools, channels, schedules, or deployment settings, rather than relying on memory. `pnpm exec eve info` in this directory shows what eve discovered.
 
-Every model the bot uses is an AI Gateway model ID in `src/ai/models.ts`, the agent's included, which `agent/agent.ts` imports; name a model there, not where it is called. A new model constant refers to `BASE_MODEL`, the only place that names a version, unless its job needs another model, and has its reasoning effort beside it, which the call passes as `reasoning`. A call that asks for structured output reads it through `finishedOutput` (`src/ai/finished-output.ts`), which rejects a response the model did not finish. On Vercel the deployment reaches the gateway through the project's OIDC token; locally, `eve dev` asks for a connection. A job that needs a model for one narrow step calls it with the AI SDK outside an agent session, as `src/ai/exclusion-editor.ts` does. A model that has to work on a repository's files, as `src/ai/lint-findings-fixer.ts` does on the lint findings the automatic fix leaves, runs in a loop of tool calls with the AI SDK too, with `bash`, `read_file`, `edit_file`, and `write_file` tools that run in the job's sandbox. The job, not the model, then checks the result and decides what it commits; keep that decision in the job and the policies.
+Every model the bot uses is an AI Gateway model ID in `src/ai/models.ts`, the agent's included, which `agent/agent.ts` imports; name a model there, not where it is called. A new model constant refers to `BASE_MODEL`, the only place that names a version, unless its job needs another model, and has its reasoning effort beside it, which the call passes as `reasoning`. A call that asks for structured output reads it through `finishedOutput` (`src/ai/finished-output.ts`), which rejects a response the model did not finish. On Vercel the deployment reaches the gateway through the project's OIDC token; locally, `eve dev` asks for a connection. A job that needs one answer of a model calls it with the AI SDK outside an agent session, as `src/ai/exclusion-editor.ts` does. A model that has to work on a repository's files does so as the agent, in an eve session, as described under [Lint fix sessions](#lint-fix-sessions); do not write a loop of tool calls.
 
 The `eve` channel accepts Vercel OIDC and, under `eve dev`, localhost. Add an authenticator before exposing a route to anyone else. There are three exceptions. One is `GET /schemas/:name/:file` (`agent/channels/schemas.ts`), which serves the JSON Schemas of the files under `.chachamaru/`, such as `REGENERATION_CONFIG_JSON_SCHEMA` and `REVIEW_SIZE_CONFIG_JSON_SCHEMA` from `@publira/maintenance-policies`, each at its `$id`: it returns a public document generated from the parser's Zod definition and reaches neither the agent nor GitHub. Another is `POST /review-size` (`agent/channels/review-size.ts`), described under [Review size](#review-size). The last is `GET /` and `HEAD /` (`agent/channels/home.ts`), described under [Home page](#home-page).
 
-The agent uses no sandbox. `agent/agent.ts` sets `defaultTools: false`, which leaves the agent only its own tools, and `agent/sandbox.ts` replaces eve's default sandbox, which is a Vercel Sandbox on Vercel, with a provider that prepares nothing and refuses to start. Add a sandbox only for a feature that needs one, and say why in the pull request.
+`agent/agent.ts` sets `defaultTools: false`, which leaves the agent only the tools under `agent/tools/`. Each is dynamic and offered only in the sessions it is for: the file tools and `bash` in the lint fix's, `check-release-age-exclusions` in the others, such as a maintainer's in the terminal UI. The instructions under `agent/instructions/` differ the same way. A new tool or instruction decides this with `lintFixTargetOf` (`agent/lib/lint-fix/target.ts`) too.
 
-A job that has to run a third-party tool, such as the skills update running `npx skills update`, the regeneration running a repository's own generators, or the lint fix running a repository's ultracite, does so in a Vercel Sandbox it creates through `src/sandbox/runner.ts`, not in eve's: eve opens a sandbox only for an agent session, and a schedule handler or a webhook handler that calls a job starts none. The job takes the runner as an argument, so tests run its commands on a local repository instead, and reads back what changed through `src/sandbox/git.ts`. The sandbox gets no credential of the App beyond a token that can only read the one repository, and only for a private repository; the job writes the commit and the pull request from the app runtime.
-
-The model that fixes the lint findings works in the lint fix's sandbox for the same reason: eve opens a sandbox only for an agent session, and a job can start no session with a declared subagent. Before the model starts, the job cuts the sandbox off from the network (`Sandbox.denyNetwork`); the model's calls run in the app runtime, so the sandbox needs none. Give the model only what the bot produces, such as a command's output or a diff, never text someone wrote on GitHub.
+The skills update, which runs `npx skills update`, and the regeneration, which runs a repository's own generators, each do so in a Vercel Sandbox they create through `src/sandbox/runner.ts`, not in eve's. The job takes the runner as an argument, so tests run its commands on a local repository instead, and reads back what changed through `src/sandbox/git.ts`. The sandbox gets no credential of the App beyond a token that can only read the one repository, and only for a private repository; the job writes the commit and the pull request from the app runtime.
 
 A Vercel Function does not learn how much of its time is left, and one stopped while its job waits for a sandbox stops the job before its writes, so the next run starts on the same head again. The Renovate updates' sweep and webhook handlers, which start a sandbox after other work of the same function, therefore pass the jobs a runner limited with `limitSandboxesToDeadline` to the function's deadline, counted from when the function started (`functionDeadline`): it refuses a sandbox whose timeout, with the time for the writes after it, does not fit in what is left. A job that is passed such a runner catches the refusal (`SandboxDeadlineError`) and reports the work as skipped, with the refusal as the reason, for a later run to take up. The skills update starts all its sandboxes when its function starts, and they stop well within it.
+
+### Lint fix sessions
+
+The lint fix runs in an eve session, one for each head. The job (`src/jobs/apply-lint-fixes.ts`) has three parts, which stay plain functions that tests call with a local sandbox:
+
+- `planLintFix` reads GitHub and decides whether the head needs the fix. The webhook handlers and the sweep call it and start the session (`startLintFixAndLog`), and do not wait for it.
+- `prepareLintFix` runs the automatic fix in the session's sandbox and commits it, or, when it leaves findings, returns the attempt for the model.
+- `finishLintFix` checks what the model changed and decides what to commit.
+
+`agent/hooks/lint-fix.ts` calls the last two around the model, on `turn.started` and `turn.settled`, and ends the session, so a fix that needs no model makes no model call. It also stops the model when its time or its steps are up. eve does not run a hook again that a stopped function cut off: the hook ends a session whose preparation is missing, and `startLintFixSession` (`agent/lib/lint-fix/start.ts`) ends one that never settled before it starts the head again.
+
+The sessions belong to the `github-webhooks` channel, whose state says what a session is for. eve registers a channel by its routes, so one without a route cannot start a session.
+
+`agent/sandbox.ts` defines the sandbox, which eve opens only once a hook or a tool asks for it and deletes with the session. The preparation fetches with the read token, which it does not store, and `denyNetwork` cuts the sandbox off before the model starts; the model's calls run in the app runtime. The model can change anything in the sandbox, so what the job reads from it afterwards is untrusted: the job runs the check itself, and compares the automatic fix's files with the object IDs it kept from before the model, because approval accepts that commit. Give the model only what the bot produces, such as a command's output or a diff, never text someone wrote on GitHub, and keep the decision what to commit in the job and the policies.
+
+`src/ai/lint-findings.ts` holds what the model is told and reads what it did from the session's record.
 
 ### Home page
 
@@ -63,7 +85,7 @@ The page introduces the jobs in groups and leaves the details to the README, who
 
 The Vercel project's Root Directory is `apps/chachamaru`.
 
-A Vercel build has eve prepare its sandbox templates, which needs the project's OIDC token even for the bot's empty one, so `eve build` with `VERCEL=1` fails outside Vercel unless the directory is linked (`eve link`) and its environment pulled.
+A Vercel build has eve prepare its sandbox templates, which needs the project's OIDC token even though the bot's has no `prepare` step, so `eve build` with `VERCEL=1` fails outside Vercel unless the directory is linked (`eve link`) and its environment pulled.
 
 ## GitHub authentication
 

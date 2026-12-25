@@ -251,8 +251,6 @@ const localSandbox = ({
     value.replaceAll(SANDBOX_WORKTREE, worktree);
 
   const sandbox: Sandbox = {
-    denyNetwork: () =>
-      Promise.reject(new Error("The skills update keeps the network")),
     run(command) {
       commands.push(command);
       const args = (command.args ?? []).map(localize);
@@ -302,11 +300,6 @@ const localSandbox = ({
         stdout: result.stdout,
       });
     },
-    stopsAt: Number.POSITIVE_INFINITY,
-    writeFile: () =>
-      Promise.reject(
-        new Error("The skills update writes no file through the sandbox")
-      ),
   };
 
   let started = 0;
@@ -941,10 +934,7 @@ describe(updateAgentSkillsEverywhere, () => {
       dryRun: true,
       sandbox: (task) =>
         task({
-          denyNetwork: () => Promise.reject(new Error("unused")),
           run: () => Promise.reject(new Error("unused")),
-          stopsAt: Number.POSITIVE_INFINITY,
-          writeFile: () => Promise.reject(new Error("unused")),
         }),
     });
 

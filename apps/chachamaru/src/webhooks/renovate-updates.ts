@@ -2,13 +2,12 @@ import { createRepositoryReadToken } from "@publira/github";
 import { RENOVATE_LOGIN } from "@publira/maintenance-policies";
 import { z } from "zod";
 
-import { createModelLintFindingsFixer } from "#ai/lint-findings-fixer.ts";
-import type { LintFindingsFixer } from "#ai/lint-findings-fixer.ts";
 import {
   evaluateRenovateUpdate,
   evaluateRenovateUpdatesEverywhere,
-  fixLintAndLog,
+  startLintFixAndLog,
 } from "#jobs/evaluate-renovate-update.ts";
+import type { StartLintFix } from "#jobs/lint-fix-session.ts";
 import { withFields } from "#runtime/log.ts";
 import type { Log } from "#runtime/log.ts";
 import { readSettings } from "#runtime/settings.ts";
@@ -83,17 +82,17 @@ type Payload = z.infer<typeof repositoryEvent>;
 export interface RenovateUpdateHandlerOptions {
   evaluate: typeof evaluateRenovateUpdate;
   evaluateEverywhere: typeof evaluateRenovateUpdatesEverywhere;
-  fixLint: typeof fixLintAndLog;
+  fixLint: typeof startLintFixAndLog;
   /** Reads the settings for each delivery. */
   readSettings: typeof readSettings;
   /**
-   * Creates the sandbox runner that regenerates generated output and
-   * applies the automatic lint fixes, which starts no sandbox that would
-   * outlive the delivery's function (`deadline`).
+   * Creates the sandbox runner that regenerates generated output, which
+   * starts no sandbox that would outlive the delivery's function
+   * (`deadline`).
    */
   createSandbox: (log: Log, deadline: number) => SandboxRunner;
-  /** Fixes the findings the automatic lint fixes leave. */
-  fixer: LintFindingsFixer;
+  /** Starts the session that applies a lint fix. */
+  startLintFix: StartLintFix;
 }
 
 const createRepositorySandbox = (log: Log, deadline: number) =>
@@ -109,11 +108,10 @@ const createRepositorySandbox = (log: Log, deadline: number) =>
  *   requests from the same branch in other repositories wait for, so those
  *   are evaluated.
  * - `check_suite` evaluates the Renovate pull requests of a suite that
- *   passed, and applies the automatic lint fixes to those of a suite that
- *   failed, with a model fixing the findings they leave.
+ *   passed, and starts the lint fix of those of a suite that failed.
  * - `status` evaluates the Renovate pull requests of a commit once one of its
- *   statuses, such as `renovate/stability-days`, succeeds, and applies the
- *   automatic lint fixes to them once one fails.
+ *   statuses, such as `renovate/stability-days`, succeeds, and starts their
+ *   lint fix once one fails.
  *
  * A push to a pull request (`synchronize`) also lets the bot take back the
  * auto-merge it enabled for the earlier head.
@@ -123,11 +121,12 @@ const createRepositorySandbox = (log: Log, deadline: number) =>
 export const createRenovateUpdateHandlers = ({
   evaluate: evaluateOne = evaluateRenovateUpdate,
   evaluateEverywhere = evaluateRenovateUpdatesEverywhere,
-  fixLint = fixLintAndLog,
+  fixLint = startLintFixAndLog,
   readSettings: read = readSettings,
   createSandbox = createRepositorySandbox,
-  fixer = createModelLintFindingsFixer(),
-}: Partial<RenovateUpdateHandlerOptions> = {}): Record<
+  startLintFix,
+}: Partial<RenovateUpdateHandlerOptions> &
+  Pick<RenovateUpdateHandlerOptions, "startLintFix">): Record<
   "check_suite" | "pull_request" | "status",
   WebhookHandler
 > => {
@@ -191,25 +190,24 @@ export const createRenovateUpdateHandlers = ({
     }
   };
 
-  // Applies the automatic lint fixes to pull requests whose head a check
-  // failed on. Approval waits for the checks to pass, so nothing else is
+  // Starts the lint fix of pull requests whose head a check failed on. Approval waits for the checks to pass, so nothing else is
   // evaluated.
   const fixLintOf = async (
     payload: Payload,
     pullNumbers: readonly number[],
     context: Parameters<WebhookHandler>[1]
   ) => {
-    const { log, octokit, owner, repo, repositorySandbox, reviewer, settings } =
-      await prepare(payload, context);
-
-    const lintFix = repositorySandbox();
+    const { log, octokit, owner, repo, reviewer, settings } = await prepare(
+      payload,
+      context
+    );
 
     for (const pullNumber of new Set(pullNumbers)) {
       // oxlint-disable-next-line no-await-in-loop -- one pull request at a time
       await fixLint({
         dryRun: settings.dryRun,
-        fixer,
-        lintFix,
+        installationId: payload.installation.id,
+        start: startLintFix,
         log,
         octokit,
         owner,

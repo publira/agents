@@ -9,8 +9,8 @@ import type {
 
 import { finishedOutput } from "./finished-output.ts";
 import {
-  AGENT_MODEL,
-  AGENT_REASONING,
+  EXCLUSION_EDITOR_MODEL,
+  EXCLUSION_EDITOR_REASONING,
   MODEL_PROVIDER_OPTIONS,
 } from "./models.ts";
 
@@ -54,7 +54,7 @@ const outputSchema = z.object({
  * only the `minimumReleaseAgeExclude` block, not the rest of the file.
  */
 export const createModelExclusionEditor =
-  (model: LanguageModel = AGENT_MODEL): ExclusionEditor =>
+  (model: LanguageModel = EXCLUSION_EDITOR_MODEL): ExclusionEditor =>
   async (request) => {
     const result = await generateText({
       instructions,
@@ -63,7 +63,7 @@ export const createModelExclusionEditor =
       output: Output.object({ name: "edit", schema: outputSchema }),
       prompt: prompt(request),
       providerOptions: MODEL_PROVIDER_OPTIONS,
-      reasoning: AGENT_REASONING,
+      reasoning: EXCLUSION_EDITOR_REASONING,
     });
 
     // The model that answered, for the Assisted-by trailer.

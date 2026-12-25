@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { stripVTControlCharacters } from "node:util";
 
 import {
@@ -27,11 +28,11 @@ import type {
 } from "@publira/maintenance-policies";
 
 import { AGENT_NAME } from "#ai/agent-name.ts";
-import { LintFindingsRunError } from "#ai/lint-findings-fixer.ts";
+import { lintFindingsPrompt } from "#ai/lint-findings.ts";
 import type {
-  LintFindingsFixer,
+  LintFindingsModelOutcome,
   LintFindingsModelRun,
-} from "#ai/lint-findings-fixer.ts";
+} from "#ai/lint-findings.ts";
 import { loggableFailure } from "#runtime/log.ts";
 import type { LogFields } from "#runtime/log.ts";
 import { codeBlock } from "#sandbox/code-block.ts";
@@ -46,24 +47,8 @@ import {
   stageChanges,
   tail,
 } from "#sandbox/git.ts";
-import { SandboxDeadlineError } from "#sandbox/runner.ts";
-import type {
-  Sandbox,
-  SandboxCommandResult,
-  SandboxRunner,
-} from "#sandbox/runner.ts";
-
-// Where the sandbox checks the pull request out.
-const WORKTREE = "/tmp/repository";
-
-/**
- * The vCPUs of the sandbox, which bring 2 GB of memory each. oxlint, when
- * the configuration loads JS plugins, maps 6 GiB for each lint thread in one
- * request, and a machine with heuristic overcommit and no swap, as a Vercel
- * Sandbox is, refuses a request larger than its memory: with two vCPUs oxlint
- * aborts before it lints a file. Four is the fewest that leave it room.
- */
-const SANDBOX_VCPUS = 4;
+import type { SandboxCommandResult } from "#sandbox/runner.ts";
+import type { SessionSandbox } from "#sandbox/session.ts";
 
 const FETCH_TIMEOUT_MS = 60_000;
 const INSTALL_TIMEOUT_MS = 120_000;
@@ -74,25 +59,6 @@ const LINT_TIMEOUT_MS = 120_000;
 
 // How long `ultracite fix` may take on the files the model changed only.
 const MODEL_FILES_FIX_TIMEOUT_MS = 30_000;
-
-// How much of the sandbox's life the model leaves the job, to fix and check
-// its changes and read them back: the fix of the files it changed, the
-// check, and the Git commands around them.
-const CHECK_RESERVE_MS = MODEL_FILES_FIX_TIMEOUT_MS + LINT_TIMEOUT_MS + 15_000;
-
-/**
- * How long the sandbox may live, within the 800 seconds the project allows
- * the Vercel Function that the webhook handler and the hourly sweep run in.
- * On publira/publira the fetch, the install, and the three runs of
- * ultracite before the model take up to 200 seconds; with the 300 the model
- * may work and the reserve after it, the model gets its whole time with
- * some to spare. Of the 110 seconds left of the function, the sandbox
- * starts only with 60 for the writes after it (`limitSandboxesToDeadline`),
- * which leaves the GitHub reads before it 50, and a repository whose lint
- * takes longer still has a sandbox that stops within the function, with
- * less time for the model.
- */
-const SANDBOX_TIMEOUT_MS = 690_000;
 
 // How much of the check's output and of the automatic fix's diff the model
 // reads, from their ends.
@@ -127,24 +93,43 @@ const FIX_RAN_EXIT_CODES = new Set([0, 1]);
 /** The commands the sandbox runs, which a failure names. */
 type LintStep = "check" | "fetch" | "fix" | "install";
 
-export interface ApplyLintFixesOptions {
+/** What a lint fix runs on, as JSON, which a session keeps. */
+export interface LintFixTarget {
+  owner: string;
+  repo: string;
+  pullNumber: number;
+  headSha: string;
+  /** The pull request's branch. */
+  branch: string;
+  packageManager: LintPackageManager;
+  /** Whether the repository is private, so the fetch needs a token. */
+  private: boolean;
+  /**
+   * Whether a model may fix the findings the automatic fix leaves; not on a
+   * head it tried before.
+   */
+  askModel: boolean;
+}
+
+export interface PlanLintFixOptions {
   octokit: Octokit;
   owner: string;
   repo: string;
   pullNumber: number;
   /** The App's bot login, which authors the commit. */
   botLogin: string;
-  sandbox: SandboxRunner;
+}
+
+/** How a lint fix reaches GitHub. */
+export interface LintFixOptions {
+  octokit: Octokit;
+  /** The App's bot login, which authors the commit. */
+  botLogin: string;
   /**
    * Creates a token that can only read the repository, which the sandbox
    * fetches a private repository with. A public one is fetched anonymously.
    */
   createReadToken: () => Promise<string>;
-  /**
-   * Fixes the findings the automatic fix leaves, in the same sandbox.
-   * Without it, they are left to a maintainer.
-   */
-  fixer?: LintFindingsFixer;
   /** Fixes the files without committing them or commenting. */
   dryRun?: boolean;
 }
@@ -154,11 +139,6 @@ export interface ApplyLintFixesOptions {
  * asked to fix.
  */
 export interface FindingsFix {
-  /**
-   * Whether the model was asked; it is not when the sandbox had no time
-   * left for it.
-   */
-  invoked: boolean;
   /** The model that made the changes; none when its run failed. */
   model?: string;
   /**
@@ -181,10 +161,7 @@ export interface FindingsFix {
   error?: string;
   /** What the model did, whether its run finished or failed. */
   run?: LintFindingsModelRun;
-  /**
-   * Why the changes are not committed, when they are refused, or why the
-   * model was not asked.
-   */
+  /** Why the changes are not committed, when they are refused. */
   reason?: string;
   /** The files among `paths` that kept them from being committed. */
   refusedPaths?: string[];
@@ -280,19 +257,9 @@ export type ApplyLintFixesResult =
       headSha: string;
     } & FixedPaths);
 
-interface SandboxRequest {
-  owner: string;
-  repo: string;
-  headSha: string;
-  readToken: string | undefined;
-  packageManager: LintPackageManager;
-  /** Fixes the findings the automatic fix leaves; none to leave them. */
-  fixer: LintFindingsFixer | undefined;
-}
-
 /**
- * What the model changed, and what the check and the policy made of it, why
- * its run failed, or why it was not asked.
+ * What the model changed, and what the check and the policy made of it, or
+ * why its run failed.
  */
 type SandboxFindingsFix =
   | {
@@ -306,8 +273,7 @@ type SandboxFindingsFix =
       checkPassed: boolean;
       verdict: LintFindingsFixVerdict;
     }
-  | { status: "model-failed"; error: string; run?: LintFindingsModelRun }
-  | { status: "not-asked"; reason: string };
+  | { status: "model-failed"; error: string; run: LintFindingsModelRun };
 
 /** A command the sandbox could not run to the end; see the result. */
 type Failure = Omit<
@@ -315,7 +281,7 @@ type Failure = Omit<
   "headSha"
 >;
 
-type SandboxResult =
+type AutomaticFixResult =
   | Failure
   | { status: "lint-passed" }
   | {
@@ -323,16 +289,31 @@ type SandboxResult =
       status: "changed-before-fix";
       paths: string[];
     }
-  | {
-      status: "fixed";
-      changes: GitFileChange[];
-      /** The blobs of the files the fix wrote, unless it changed a refused one. */
-      blobs: Map<string, Buffer>;
-      checkPassed: boolean;
-      output: string;
-      /** What the model did, when the fix left findings it was given. */
-      findings?: SandboxFindingsFix;
-    };
+  | ({ status: "fixed"; checkOutput: string } & AutomaticFix);
+
+/** What `ultracite fix` changed, without the files' content, as JSON. */
+interface AutomaticFix {
+  changes: GitFileChange[];
+  checkPassed: boolean;
+  /** The end of the check's output after the fix. */
+  output: string;
+}
+
+/**
+ * An automatic fix that leaves findings for the model, as JSON: what the job
+ * needs again once the model is done.
+ */
+export interface LintFixAttempt {
+  fixed: AutomaticFix;
+  /** The files Git neither tracked nor ignored before the model. */
+  untracked: string[];
+  /** What the model gets. */
+  prompt: string;
+}
+
+export type PreparedLintFix =
+  | { status: "asking"; attempt: LintFixAttempt }
+  | { status: "settled"; result: ApplyLintFixesResult };
 
 // The tools color their output in the sandbox even with NO_COLOR set, and
 // the escape sequences show as text in a comment and only take up the
@@ -369,10 +350,10 @@ const killedToolFailure = (
 };
 
 // The files Git neither tracks nor ignores.
-const listUntracked = async (sandbox: Sandbox) => {
+const listUntracked = async (sandbox: SessionSandbox) => {
   const output = await git(
     sandbox,
-    WORKTREE,
+    sandbox.worktree,
     "ls-files",
     "--others",
     "--exclude-standard",
@@ -383,10 +364,10 @@ const listUntracked = async (sandbox: Sandbox) => {
 };
 
 // The files Git tracks that differ from the index, except deleted ones.
-const listChangedFromIndex = async (sandbox: Sandbox) => {
+const listChangedFromIndex = async (sandbox: SessionSandbox) => {
   const output = await git(
     sandbox,
-    WORKTREE,
+    sandbox.worktree,
     "diff",
     "--name-only",
     "--diff-filter=d",
@@ -396,39 +377,42 @@ const listChangedFromIndex = async (sandbox: Sandbox) => {
   return output.split("\0").filter((path) => path !== "");
 };
 
-interface FindingsRequest {
-  fixer: LintFindingsFixer;
-  /** The check's command, as the model is told it. */
-  command: string;
-  check: () => Promise<SandboxCommandResult>;
-  /** Runs `ultracite fix` on the given files only. */
-  fixFiles: (paths: readonly string[]) => Promise<SandboxCommandResult>;
-  /** The check's output after the automatic fix. */
-  output: string;
-}
+// The commands of one repository, through its package manager.
+const lintCommands = (
+  sandbox: SessionSandbox,
+  packageManager: LintPackageManager
+) => {
+  const { install, exec } = PACKAGE_MANAGER_ARGS[packageManager];
+
+  const run = (args: readonly string[], timeoutMs: number) =>
+    sandbox.run({
+      cmd: packageManager,
+      cwd: sandbox.worktree,
+      env: { CI: "true", NO_COLOR: "1" },
+      args,
+      timeoutMs,
+    });
+
+  return {
+    check: () => run([...exec, "ultracite", "check"], LINT_TIMEOUT_MS),
+    fix: () => run([...exec, "ultracite", "fix"], LINT_TIMEOUT_MS),
+    /** Runs `ultracite fix` on the given files only. */
+    fixFiles: (paths: readonly string[]) =>
+      run([...exec, "ultracite", "fix", ...paths], MODEL_FILES_FIX_TIMEOUT_MS),
+    install: () => run(install, INSTALL_TIMEOUT_MS),
+  };
+};
 
 /**
- * Has the model fix the findings the automatic fix left, on the files as
- * that fix left them and staged them, then checks and reads back the
- * result. The model works in this sandbox through its tools; the job, not
- * the model, runs the check afterwards and reads the diff. A tool killed
- * during that check fails the job: the changes cannot be checked. When the
- * steps before took so long that the model's time is already up, it is not
- * asked.
+ * Has the model take over from the automatic fix, on the files as that fix
+ * left them and staged them: cuts the sandbox off from the network and puts
+ * together what the model gets.
  */
-const fixFindingsInSandbox = async (
-  sandbox: Sandbox,
-  { fixer, command, check, fixFiles, output }: FindingsRequest
-): Promise<SandboxFindingsFix | Failure> => {
-  const deadline = sandbox.stopsAt - CHECK_RESERVE_MS;
-
-  if (deadline <= Date.now()) {
-    return {
-      reason: "the sandbox had no time left for the model",
-      status: "not-asked",
-    };
-  }
-
+const askModel = async (
+  sandbox: SessionSandbox,
+  { packageManager }: LintFixTarget,
+  { checkOutput, ...fixed }: Extract<AutomaticFixResult, { status: "fixed" }>
+): Promise<LintFixAttempt> => {
   // Fixing and checking need no network, and the model's calls run in the
   // app runtime, not in the sandbox.
   await sandbox.denyNetwork();
@@ -436,34 +420,48 @@ const fixFindingsInSandbox = async (
 
   const diff = await git(
     sandbox,
-    WORKTREE,
+    sandbox.worktree,
     "diff",
     "--cached",
     "--no-color",
     "HEAD"
   );
 
-  let fix: Awaited<ReturnType<LintFindingsFixer>>;
-
-  try {
-    fix = await fixer({
-      command,
-      deadline,
-      sandbox,
+  return {
+    fixed: {
+      changes: fixed.changes,
+      checkPassed: fixed.checkPassed,
+      output: fixed.output,
+    },
+    prompt: lintFindingsPrompt({
+      command: checkCommand(packageManager),
       diff: tail(diff, MODEL_INPUT_LIMIT),
-      output: tail(output, MODEL_INPUT_LIMIT),
-      worktree: WORKTREE,
-    });
-  } catch (error) {
+      output: tail(checkOutput, MODEL_INPUT_LIMIT),
+      worktree: sandbox.worktree,
+    }),
+    untracked: [...untracked],
+  };
+};
+
+/**
+ * Checks and reads back what the model changed in the sandbox. The job, not
+ * the model, runs the check and reads the diff. A tool killed during that
+ * check fails the job: the changes cannot be checked.
+ */
+const checkModelChanges = async (
+  sandbox: SessionSandbox,
+  { packageManager }: LintFixTarget,
+  attempt: LintFixAttempt,
+  outcome: LintFindingsModelOutcome
+): Promise<SandboxFindingsFix | Failure> => {
+  if (outcome.status === "failed") {
     // The automatic fix still stands, and the head counts as tried.
-    return {
-      error: loggableFailure.safeParse(error).data?.error ?? "unknown error",
-      ...(error instanceof LintFindingsRunError && { run: error.run }),
-      status: "model-failed",
-    };
+    return { error: outcome.error, run: outcome.run, status: "model-failed" };
   }
 
-  const { model, stopped, run } = fix;
+  const { check, fixFiles } = lintCommands(sandbox, packageManager);
+  const untracked = new Set(attempt.untracked);
+  const { model, stopped, run } = outcome;
 
   // A file Git does not track is not committed, so the check must not see
   // one that the model wrote.
@@ -474,7 +472,7 @@ const fixFindingsInSandbox = async (
   if (written.length > 0) {
     await git(
       sandbox,
-      WORKTREE,
+      sandbox.worktree,
       "--literal-pathspecs",
       "clean",
       "-d",
@@ -491,7 +489,10 @@ const fixFindingsInSandbox = async (
   const edited = await listChangedFromIndex(sandbox);
   const fixedEdits = edited.length > 0 ? await fixFiles(edited) : undefined;
   const after = await check();
-  const changes = await stageChanges(sandbox, WORKTREE, { trackedOnly: true });
+
+  const changes = await stageChanges(sandbox, sandbox.worktree, {
+    trackedOnly: true,
+  });
 
   const killed =
     (fixedEdits && killedToolFailure("fix", fixedEdits)) ??
@@ -502,7 +503,6 @@ const fixFindingsInSandbox = async (
     return {
       ...killed,
       findings: {
-        invoked: true,
         paths: changes.map(({ path }) => path),
         model,
         run,
@@ -517,7 +517,7 @@ const fixFindingsInSandbox = async (
     addedLines: parseAddedLines(
       await git(
         sandbox,
-        WORKTREE,
+        sandbox.worktree,
         "-c",
         "core.quotePath=false",
         "diff",
@@ -537,7 +537,7 @@ const fixFindingsInSandbox = async (
       verdict.result === "accepted"
         ? await readBlobs(
             sandbox,
-            WORKTREE,
+            sandbox.worktree,
             changes.flatMap(({ after: file }) =>
               file === undefined ? [] : [file.sha]
             )
@@ -556,20 +556,20 @@ const fixFindingsInSandbox = async (
 /**
  * Checks out the head, installs its dependencies, runs `ultracite check`,
  * and, when it fails and left the files Git tracks as they are,
- * `ultracite fix` and the check again, then reads back what the fix changed
- * in those files. When the check still fails, the fixer gets the findings,
- * in the same sandbox, cut off from the network. A check or a fix during
- * which a tool was killed fails the job instead, whatever its exit code:
- * what the tool would have found is unknown. The sandbox gets no
- * credential but the read token, and that only for the fetch, which does not
- * store it where the install or the lint tools could read it.
+ * `ultracite fix` and the check again, then lists what the fix changed in
+ * those files. A check or a fix during which a tool was killed fails the job
+ * instead, whatever its exit code: what the tool would have found is
+ * unknown. The sandbox gets no credential but the read token, and that only
+ * for the fetch, which does not store it where the install or the lint
+ * tools could read it.
  */
-const fixInSandbox = async (
-  sandbox: Sandbox,
-  { owner, repo, headSha, readToken, packageManager, fixer }: SandboxRequest
-): Promise<SandboxResult> => {
+const fixAutomatically = async (
+  sandbox: SessionSandbox,
+  { owner, repo, headSha, packageManager }: LintFixTarget,
+  readToken: string | undefined
+): Promise<AutomaticFixResult> => {
   await runChecked(sandbox, {
-    args: ["init", "--quiet", WORKTREE],
+    args: ["init", "--quiet", sandbox.worktree],
     cmd: "git",
     timeoutMs: FETCH_TIMEOUT_MS,
   });
@@ -578,7 +578,7 @@ const fixInSandbox = async (
     args: [
       ...readTokenOptions(readToken),
       "-C",
-      WORKTREE,
+      sandbox.worktree,
       "fetch",
       "--quiet",
       "--depth=1",
@@ -595,23 +595,20 @@ const fixInSandbox = async (
     return failure("fetch", fetch);
   }
 
-  await git(sandbox, WORKTREE, "checkout", "--quiet", "--detach", "FETCH_HEAD");
+  // Forced, since eve can run an interrupted step again in the same sandbox.
+  await git(
+    sandbox,
+    sandbox.worktree,
+    "checkout",
+    "--quiet",
+    "--force",
+    "--detach",
+    "FETCH_HEAD"
+  );
 
-  const { install, exec } = PACKAGE_MANAGER_ARGS[packageManager];
+  const { check, fix: runFix, install } = lintCommands(sandbox, packageManager);
 
-  const run = (args: readonly string[], timeoutMs: number) =>
-    sandbox.run({
-      cmd: packageManager,
-      cwd: WORKTREE,
-      env: { CI: "true", NO_COLOR: "1" },
-      args,
-      timeoutMs,
-    });
-
-  const checkArgs = [...exec, "ultracite", "check"];
-  const check = () => run(checkArgs, LINT_TIMEOUT_MS);
-
-  const installation = await run(install, INSTALL_TIMEOUT_MS);
+  const installation = await install();
 
   if (installation.exitCode !== 0) {
     const releaseAge = readReleaseAgeViolations(outputOf(installation));
@@ -636,7 +633,7 @@ const fixInSandbox = async (
   // The commit takes whole files, so a change the install made, such as by
   // a lifecycle script, cannot be told apart from the fix's in a file both
   // change. The worktree has to be the head's when the fix starts.
-  const changedBefore = await stageChanges(sandbox, WORKTREE, {
+  const changedBefore = await stageChanges(sandbox, sandbox.worktree, {
     trackedOnly: true,
   });
 
@@ -647,7 +644,7 @@ const fixInSandbox = async (
     };
   }
 
-  const fix = await run([...exec, "ultracite", "fix"], LINT_TIMEOUT_MS);
+  const fix = await runFix();
   const killedFix = killedToolFailure("fix", fix);
 
   if (killedFix !== undefined) {
@@ -667,41 +664,47 @@ const fixInSandbox = async (
 
   // A fix rewrites the files it fixes, so a file Git does not track, such
   // as a cache the install or a tool wrote, is none of its doing.
-  const changes = await stageChanges(sandbox, WORKTREE, { trackedOnly: true });
-  const refused = changes.some(({ path }) => isLintFixRefusedPath(path));
-
-  const blobs = refused
-    ? new Map<string, Buffer>()
-    : await readBlobs(
-        sandbox,
-        WORKTREE,
-        changes.flatMap(({ after: file }) =>
-          file === undefined ? [] : [file.sha]
-        )
-      );
-
-  const fixed = {
-    blobs,
-    changes,
+  return {
+    changes: await stageChanges(sandbox, sandbox.worktree, {
+      trackedOnly: true,
+    }),
+    checkOutput: outputOf(after),
     checkPassed: after.exitCode === 0,
     output: tail(outputOf(after)),
-    status: "fixed" as const,
+    status: "fixed",
   };
+};
 
-  if (fixed.checkPassed || refused || fixer === undefined) {
-    return fixed;
+/**
+ * Reads the files a change wrote back from the sandbox. The model can change
+ * anything in the sandbox, Git's objects and Git itself included, while the
+ * changes were listed before it started, so each file has to match the
+ * object ID listed: what a commit calls the automatic fix is the automatic
+ * fix.
+ */
+const readChangedFiles = async (
+  sandbox: SessionSandbox,
+  changes: readonly GitFileChange[]
+) => {
+  const blobs = await readBlobs(
+    sandbox,
+    sandbox.worktree,
+    changes.flatMap(({ after }) => (after === undefined ? [] : [after.sha]))
+  );
+
+  for (const [sha, content] of blobs) {
+    // oxlint-disable-next-line sonarjs/hashing -- the algorithm of Git's object IDs
+    const actual = createHash("sha1")
+      .update(`blob ${content.length}\0`)
+      .update(content)
+      .digest("hex");
+
+    if (actual !== sha) {
+      throw new Error(`The sandbox returned another file for ${sha}`);
+    }
   }
 
-  const findings = await fixFindingsInSandbox(sandbox, {
-    check,
-    fixer,
-    command: checkCommand(packageManager),
-    fixFiles: (paths) =>
-      run([...exec, "ultracite", "fix", ...paths], MODEL_FILES_FIX_TIMEOUT_MS),
-    output: outputOf(after),
-  });
-
-  return findings.status === "failed" ? findings : { ...fixed, findings };
+  return blobs;
 };
 
 interface Skip {
@@ -716,7 +719,7 @@ const isSkip = (value: LintPackageManager | Skip): value is Skip =>
  * with ultracite through pnpm or npm, and a check on the head failed.
  */
 const plan = async (
-  { octokit, owner, repo }: ApplyLintFixesOptions,
+  { octokit, owner, repo }: PlanLintFixOptions,
   headSha: string
 ): Promise<LintPackageManager | Skip> => {
   const manifest = await readOptionalRepositoryFile(octokit, {
@@ -760,7 +763,7 @@ const LINT_FIX_SUBJECTS = new Set([
 
 /** Whether the head is the bot's commit of lint fixes. */
 const isBotLintFix = async (
-  { octokit, owner, repo, botLogin }: ApplyLintFixesOptions,
+  { octokit, owner, repo, botLogin }: PlanLintFixOptions,
   headSha: string
 ) => {
   const { data: head } = await octokit.rest.repos.getCommit({
@@ -817,17 +820,12 @@ const commitOf = (
 
 /** What a model's fix comes to, without the files. */
 const summarizeFindings = (fix: SandboxFindingsFix): FindingsFix => {
-  if (fix.status === "not-asked") {
-    return { invoked: false, paths: [], reason: fix.reason };
-  }
-
   if (fix.status === "model-failed") {
     return {
       error: fix.error,
-      invoked: true,
       paths: [],
       reason: "the model's run failed",
-      ...(fix.run !== undefined && { run: fix.run }),
+      run: fix.run,
     };
   }
 
@@ -835,7 +833,6 @@ const summarizeFindings = (fix: SandboxFindingsFix): FindingsFix => {
 
   return {
     checkPassed,
-    invoked: true,
     model,
     paths: changes.map(({ path }) => path),
     run,
@@ -852,14 +849,12 @@ const summarizeFindings = (fix: SandboxFindingsFix): FindingsFix => {
 
 const findingsComment = (
   headSha: string,
-  { invoked, reason, refusedPaths = [], suppressions = [] }: FindingsFix,
+  { reason, refusedPaths = [], suppressions = [] }: FindingsFix,
   { command, output }: { command: string; output: string }
 ) =>
   [
     findingsMarker(headSha),
-    invoked
-      ? `The automatic lint fixes leave findings on ${headSha} that a model could not fix for Chachamaru: ${reason ?? "its changes were refused"}. A maintainer needs to fix them; Chachamaru does not try this commit again.`
-      : `The automatic lint fixes leave findings on ${headSha}, and Chachamaru had no time left to ask a model to fix them. A maintainer needs to fix them; Chachamaru does not try this commit again.`,
+    `The automatic lint fixes leave findings on ${headSha} that a model could not fix for Chachamaru: ${reason ?? "its changes were refused"}. A maintainer needs to fix them; Chachamaru does not try this commit again.`,
     ...(refusedPaths.length === 0
       ? []
       : [
@@ -883,17 +878,7 @@ const findingsComment = (
   ].join("\n");
 
 /** Where and how the job writes what came out of the sandbox. */
-interface Settlement {
-  octokit: Octokit;
-  owner: string;
-  repo: string;
-  pullNumber: number;
-  botLogin: string;
-  branch: string;
-  headSha: string;
-  packageManager: LintPackageManager;
-  dryRun: boolean;
-}
+type Settlement = LintFixTarget & Omit<LintFixOptions, "createReadToken">;
 
 /**
  * Minimizes the bot's findings comments on the pull request as outdated:
@@ -989,12 +974,14 @@ const commitFindingsFix = async (
 /**
  * Commits the automatic fix alone, as without a model, and, when the
  * findings were the model's to fix, tells the maintainers on the pull
- * request why its changes were not committed, or why it was not asked,
- * once for the head, unless the head moved on.
+ * request why its changes were not committed, once for the head, unless the
+ * head moved on.
  */
 const commitAutomaticFix = async (
+  sandbox: SessionSandbox,
   settlement: Settlement,
-  fixed: Extract<SandboxResult, { status: "fixed" }>
+  fixed: AutomaticFix,
+  findingsFix?: SandboxFindingsFix
 ): Promise<ApplyLintFixesResult> => {
   const {
     octokit,
@@ -1008,14 +995,12 @@ const commitAutomaticFix = async (
     dryRun,
   } = settlement;
 
-  const { blobs, changes, checkPassed } = fixed;
+  const { changes, checkPassed } = fixed;
   const output = checkPassed ? undefined : fixed.output;
   const paths = changes.map(({ path }) => path);
 
   const findings =
-    fixed.findings === undefined
-      ? undefined
-      : summarizeFindings(fixed.findings);
+    findingsFix === undefined ? undefined : summarizeFindings(findingsFix);
 
   const reportFindings = () => (findings === undefined ? {} : { findings });
 
@@ -1082,7 +1067,7 @@ const commitAutomaticFix = async (
   }
 
   const commit = await addCommitToBranch(octokit, {
-    ...commitOf(changes, blobs),
+    ...commitOf(changes, await readChangedFiles(sandbox, changes)),
     branch,
     headSha,
     message: `${LINT_FIX_COMMIT_SUBJECT}\n\nRan \`ultracite fix\` with ${packageManager} on ${headSha}.`,
@@ -1108,51 +1093,24 @@ const commitAutomaticFix = async (
 };
 
 /**
- * Runs `ultracite fix` on a Renovate pull request whose checks failed, in a
- * repository that lints with ultracite, and commits what it fixed to the
- * pull request's branch. An update of a linter or a formatter can change
- * what the repository's check accepts, and the fix is mechanical, but a
- * maintainer who commits it by hand stops Renovate from updating the branch.
+ * Decides whether a Renovate pull request calls for the lint fix: a check on
+ * its head failed, in a repository that lints with ultracite, and the head
+ * is not the bot's own fix. Returns what the fix runs on, or why there is
+ * none.
  *
  * The repository declares nothing: its root `package.json` tells that it
  * depends on ultracite and which package manager, pnpm or npm, installs and
  * runs it. Which check failed does not matter, since their names differ
  * between repositories; `ultracite check` in the sandbox tells whether lint
- * is the cause. The commands run the pull request's own code and the updated
- * tools, in a sandbox with no write credential.
- *
- * When findings remain after the automatic fix, the fixer has a model fix
- * them in the same sandbox, cut off from the network. The job then runs the
- * check and reads the diff itself, and commits the model's changes, with the
- * automatic fix's, only when the check passes and they change no lock file,
- * `package.json`, file under `.github/`, or lint configuration, and add no
- * comment that turns a finding off. Otherwise it commits the automatic fix
- * alone, as without a model, and comments on the pull request once for the
- * head. The model gets one attempt per head, and the comment records it.
- * When the steps before the model took so long that its time is up before
- * it starts, it is not asked, and the comment says so instead.
- *
- * It commits on top of the head and only as a fast-forward, and refuses an
- * automatic fix that changes a lock file, a `package.json`, or a file under
- * `.github/`. It leaves a head that is its own fix commit alone, so it never
- * runs the fix twice on one head; that head, like one the fix leaves as it
- * is, needs more than the automatic fix. Renovate may discard the commit when
- * it rewrites its branch; the evaluation of that push brings it back.
+ * is the cause.
  */
-export const applyLintFixes = async (
-  options: ApplyLintFixesOptions
-): Promise<ApplyLintFixesResult> => {
-  const {
-    octokit,
-    owner,
-    repo,
-    pullNumber,
-    botLogin,
-    sandbox,
-    createReadToken,
-    fixer,
-    dryRun = false,
-  } = options;
+export const planLintFix = async (
+  options: PlanLintFixOptions
+): Promise<
+  | { status: "planned"; target: LintFixTarget }
+  | { status: "settled"; result: ApplyLintFixesResult }
+> => {
+  const { octokit, owner, repo, pullNumber, botLogin } = options;
 
   const { data: pullRequest } = await octokit.rest.pulls.get({
     pull_number: pullNumber,
@@ -1163,7 +1121,10 @@ export const applyLintFixes = async (
   const headSha = pullRequest.head.sha;
 
   const skip = (reason: string) =>
-    ({ headSha, reason, status: "skipped" }) as const;
+    ({
+      result: { headSha, reason, status: "skipped" },
+      status: "settled",
+    }) as const;
 
   if (!isRenovate(pullRequest.user)) {
     return skip("Renovate did not open the pull request");
@@ -1185,16 +1146,18 @@ export const applyLintFixes = async (
 
   if (await isBotLintFix(options, headSha)) {
     return {
-      headSha,
-      output: undefined,
-      reason: "a check failed on the bot's own fix",
-      status: "unfixed",
+      result: {
+        headSha,
+        output: undefined,
+        reason: "a check failed on the bot's own fix",
+        status: "unfixed",
+      },
+      status: "settled",
     };
   }
 
   // The comment on a head records that the model tried it.
   const tried =
-    fixer !== undefined &&
     (await findIssueComment(octokit, {
       author: botLogin,
       body: "",
@@ -1204,67 +1167,111 @@ export const applyLintFixes = async (
       repo,
     })) !== undefined;
 
-  const readToken = pullRequest.base.repo.private
-    ? await createReadToken()
-    : undefined;
+  return {
+    status: "planned",
+    target: {
+      askModel: !tried,
+      branch: pullRequest.head.ref,
+      private: pullRequest.base.repo.private,
+      headSha,
+      owner,
+      packageManager,
+      pullNumber,
+      repo,
+    },
+  };
+};
 
-  let fixed: SandboxResult;
-
-  try {
-    fixed = await sandbox(
-      (session) =>
-        fixInSandbox(session, {
-          fixer: tried ? undefined : fixer,
-          headSha,
-          owner,
-          packageManager,
-          readToken,
-          repo,
-        }),
-      { timeoutMs: SANDBOX_TIMEOUT_MS, vcpus: SANDBOX_VCPUS }
-    );
-  } catch (error) {
-    // The function has too little time left for the sandbox: a later
-    // evaluation of the head, such as the next sweep, fixes it.
-    if (error instanceof SandboxDeadlineError) {
-      return skip(error.message);
-    }
-
-    throw error;
-  }
+/**
+ * Runs `ultracite fix` on the planned head, in the sandbox, and commits what
+ * it fixed to the pull request's branch, unless it leaves findings that a
+ * model may fix. An update of a linter or a formatter can change what the
+ * repository's check accepts, and the fix is mechanical, but a maintainer
+ * who commits it by hand stops Renovate from updating the branch. The
+ * commands run the pull request's own code and the updated tools, in a
+ * sandbox with no write credential.
+ *
+ * With findings left, it commits nothing yet: it cuts the sandbox off from
+ * the network and returns the attempt, for the model to work on the same
+ * sandbox and for {@link finishLintFix} to settle.
+ *
+ * It commits on top of the head and only as a fast-forward, and refuses an
+ * automatic fix that changes a lock file, a `package.json`, or a file under
+ * `.github/`. Renovate may discard the commit when it rewrites its branch;
+ * the evaluation of that push brings it back.
+ */
+export const prepareLintFix = async (
+  sandbox: SessionSandbox,
+  target: LintFixTarget,
+  { createReadToken, ...options }: LintFixOptions
+): Promise<PreparedLintFix> => {
+  const { headSha } = target;
+  const readToken = target.private ? await createReadToken() : undefined;
+  const fixed = await fixAutomatically(sandbox, target, readToken);
 
   if (fixed.status === "changed-before-fix") {
     return {
-      headSha,
-      paths: fixed.paths,
-      reason:
-        "the install or the check changed files Git tracks before the fix ran",
-      refusedPaths: fixed.paths,
-      status: "refused",
+      result: {
+        headSha,
+        paths: fixed.paths,
+        reason:
+          "the install or the check changed files Git tracks before the fix ran",
+        refusedPaths: fixed.paths,
+        status: "refused",
+      },
+      status: "settled",
     };
   }
 
   if (fixed.status !== "fixed") {
-    return { ...fixed, headSha };
+    return { result: { ...fixed, headSha }, status: "settled" };
   }
 
-  const settlement = {
-    branch: pullRequest.head.ref,
-    botLogin,
-    dryRun,
-    headSha,
-    octokit,
-    owner,
-    packageManager,
-    pullNumber,
-    repo,
-  };
+  const refused = fixed.changes.some(({ path }) => isLintFixRefusedPath(path));
+
+  return fixed.checkPassed || refused || !target.askModel
+    ? {
+        result: await commitAutomaticFix(
+          sandbox,
+          { ...target, ...options },
+          fixed
+        ),
+        status: "settled",
+      }
+    : { attempt: await askModel(sandbox, target, fixed), status: "asking" };
+};
+
+/**
+ * Settles a lint fix once the model is done with the findings the automatic
+ * fix left. The job runs the check and reads the diff itself, and commits
+ * the model's changes, with the automatic fix's, only when the check passes
+ * and they change no lock file, `package.json`, file under `.github/`, or
+ * lint configuration, and add no comment that turns a finding off. Otherwise
+ * it commits the automatic fix alone, as without a model, and comments on
+ * the pull request once for the head. The model gets one attempt per head,
+ * and the comment records it.
+ */
+export const finishLintFix = async (
+  sandbox: SessionSandbox,
+  target: LintFixTarget,
+  {
+    attempt,
+    outcome,
+  }: { attempt: LintFixAttempt; outcome: LintFindingsModelOutcome },
+  options: Omit<LintFixOptions, "createReadToken">
+): Promise<ApplyLintFixesResult> => {
+  const findings = await checkModelChanges(sandbox, target, attempt, outcome);
+
+  if (findings.status === "failed") {
+    return { ...findings, headSha: target.headSha };
+  }
+
+  const settlement = { ...target, ...options };
 
   // The model's changes, with the automatic fix's, make the check pass.
-  return fixed.findings?.status === "checked" &&
-    fixed.findings.verdict.result === "accepted"
-    ? commitFindingsFix(settlement, fixed.findings)
-    : commitAutomaticFix(settlement, fixed);
+  return findings.status === "checked" && findings.verdict.result === "accepted"
+    ? commitFindingsFix(settlement, findings)
+    : commitAutomaticFix(sandbox, settlement, attempt.fixed, findings);
 };
 
 const modelRunFields = (run: LintFindingsModelRun | undefined): LogFields => ({
@@ -1281,7 +1288,7 @@ const findingsFields = (findings: FindingsFix | undefined): LogFields => ({
   model: findings?.model,
   modelCheckPassed: findings?.checkPassed,
   modelError: findings?.error,
-  modelInvoked: findings?.invoked ?? false,
+  modelInvoked: findings !== undefined,
   modelPaths: findings?.paths,
   modelReason: findings?.reason,
   modelRefusedPaths: findings?.refusedPaths,

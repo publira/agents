@@ -1,3 +1,5 @@
+import type { StartLintFix } from "#jobs/lint-fix-session.ts";
+
 import { createAgentAssistedPullRequestHandlers } from "./agent-assisted-pull-requests.ts";
 import { createApprovalCommandHandlers } from "./approval-commands.ts";
 import { createCodexReviewHandlers } from "./codex-reviews.ts";
@@ -16,15 +18,20 @@ import { createTrimCommandHandlers } from "./trim-commands.ts";
  * event only once it has a handler here; the others are acknowledged and
  * dropped.
  */
-export const webhookHandlers: WebhookHandlers = combineWebhookHandlers(
-  createAgentAssistedPullRequestHandlers(),
-  createApprovalCommandHandlers(),
-  createCodexReviewHandlers(),
-  createOpenedIssueHandlers(),
-  createParentIssueHandlers(),
-  createReleaseAgeExemptionHandlers(),
-  createReleaseHandlers(),
-  createRenovateUpdateHandlers(),
-  createReviewSizeLabelHandlers(),
-  createTrimCommandHandlers()
-);
+export const createWebhookHandlers = ({
+  startLintFix,
+}: {
+  startLintFix: StartLintFix;
+}): WebhookHandlers =>
+  combineWebhookHandlers(
+    createAgentAssistedPullRequestHandlers(),
+    createApprovalCommandHandlers(),
+    createCodexReviewHandlers(),
+    createOpenedIssueHandlers(),
+    createParentIssueHandlers(),
+    createReleaseAgeExemptionHandlers(),
+    createReleaseHandlers(),
+    createRenovateUpdateHandlers({ startLintFix }),
+    createReviewSizeLabelHandlers(),
+    createTrimCommandHandlers()
+  );

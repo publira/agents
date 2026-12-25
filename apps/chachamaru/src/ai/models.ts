@@ -17,18 +17,18 @@
 export const BASE_MODEL = "anthropic/claude-sonnet-5.6";
 
 /**
- * The agent's model, which also chooses the lines of the
- * `minimumReleaseAgeExclude` block the fixed rules cannot sort out, so it
- * needs structured output too. Both are small tasks.
+ * The model that chooses the lines of the `minimumReleaseAgeExclude` block
+ * the fixed rules cannot sort out, a small task that needs structured
+ * output.
  */
-export const AGENT_MODEL = BASE_MODEL;
-export const AGENT_REASONING = "medium";
+export const EXCLUSION_EDITOR_MODEL = BASE_MODEL;
+export const EXCLUSION_EDITOR_REASONING = "medium";
 
 /**
- * The model that fixes the lint findings the automatic fix leaves: many
- * small, bounded coding tasks, each within the time a sandbox has left, and
- * checked by the job afterwards. A fix the check refuses leaves the work to
- * a maintainer, so it gets more effort than the single answers.
+ * The agent's model, which fixes the lint findings the automatic fix leaves:
+ * many small, bounded coding tasks, checked by the job afterwards. A fix the
+ * check refuses leaves the work to a maintainer, so it gets more effort than
+ * the single answers.
  */
 export const LINT_FINDINGS_MODEL = BASE_MODEL;
 export const LINT_FINDINGS_REASONING = "high";

@@ -7,23 +7,21 @@ import { describe, expect, it, vi } from "vitest";
 import type { Log } from "#runtime/log.ts";
 import type { SandboxRunner } from "#sandbox/runner.ts";
 
-import type { applyLintFixes } from "./apply-lint-fixes.ts";
+import type { planLintFix } from "./apply-lint-fixes.ts";
 import type { approveEquivalentRenovateUpdate } from "./approve-equivalent-renovate-update.ts";
 import type { autoMergeRenovateUpdate } from "./auto-merge-renovate-update.ts";
 import {
   evaluateRenovateUpdate,
   evaluateRenovateUpdatesEverywhere,
-  fixLintAndLog,
+  startLintFixAndLog,
   SWEEP_SANDBOX_CONCURRENCY,
 } from "./evaluate-renovate-update.ts";
 import type {
   RepositorySandbox,
   RenovateUpdateSettings,
 } from "./evaluate-renovate-update.ts";
-import type {
-  askReleaseAgeExemption,
-  minimizeOutdatedReleaseAgeQuestions,
-} from "./exempt-release-age-violations.ts";
+import type { minimizeOutdatedReleaseAgeQuestions } from "./exempt-release-age-violations.ts";
+import type { StartLintFix } from "./lint-fix-session.ts";
 import type { regenerateGeneratedOutput } from "./regenerate-generated-output.ts";
 import type { syncDevContainerLockFile } from "./sync-devcontainer-lock-file.ts";
 
@@ -641,192 +639,97 @@ describe(evaluateRenovateUpdate, () => {
   });
 });
 
-// Applies the lint fixes with `fix` in place of the job.
-const fixWith = async (
-  fix: typeof applyLintFixes,
-  exempt: typeof askReleaseAgeExemption = () =>
-    Promise.reject(new Error("unused"))
+const LINT_FIX_TARGET = {
+  askModel: true,
+  branch: "renovate/oxc",
+  headSha: HEAD,
+  owner: "publira",
+  packageManager: "pnpm" as const,
+  private: false,
+  pullNumber: 31,
+  repo: "agents",
+};
+
+// Starts the lint fix with `plan` in place of the job's.
+const startWith = async (
+  plan: typeof planLintFix,
+  start: StartLintFix = () => Promise.resolve("session-1")
 ) => {
   const log = vi.fn<Log>();
 
-  const deferred = await fixLintAndLog({
-    exempt,
-    fix,
-    log,
+  await startLintFixAndLog({
+    installationId: 1,
     dryRun: true,
-    lintFix: regeneration,
     octokit: createGitHubClient(),
     owner: "publira",
     pullNumber: 31,
     repo: "agents",
     reviewer: BOT,
+    log,
+    plan,
+    start,
   });
 
-  return { deferred, log };
+  return log;
 };
 
-describe(fixLintAndLog, () => {
-  it("defers the evaluation to the push of a commit it would make", async () => {
-    const { deferred, log } = await fixWith(() =>
-      Promise.resolve({
-        checkPassed: true,
-        headSha: HEAD,
-        output: undefined,
-        paths: ["README.md"],
-        status: "would-commit" as const,
-      })
+describe(startLintFixAndLog, () => {
+  it("starts a session for the planned head", async () => {
+    const start = vi.fn<StartLintFix>(() => Promise.resolve("session-1"));
+
+    const log = await startWith(
+      () => Promise.resolve({ status: "planned", target: LINT_FIX_TARGET }),
+      start
     );
 
-    expect(deferred).toBeTruthy();
+    expect(start).toHaveBeenCalledExactlyOnceWith({
+      ...LINT_FIX_TARGET,
+      installationId: 1,
+    });
+    expect(log).toHaveBeenCalledExactlyOnceWith("info", "Lint fix started", {
+      dryRun: true,
+      headSha: HEAD,
+      job: "apply-lint-fixes",
+      owner: "publira",
+      pullRequest: 31,
+      repo: "agents",
+      session: "session-1",
+    });
+  });
+
+  it("starts none for a head that calls for no fix, and logs why", async () => {
+    const start = vi.fn<StartLintFix>();
+
+    const log = await startWith(
+      () =>
+        Promise.resolve({
+          result: {
+            headSha: HEAD,
+            reason: "no check on the head failed",
+            status: "skipped",
+          },
+          status: "settled",
+        }),
+      start
+    );
+
+    expect(start).not.toHaveBeenCalled();
     expect(log).toHaveBeenCalledWith(
       "info",
       "Lint fix evaluated",
       expect.objectContaining({
-        dryRun: true,
-        evaluationDeferred: true,
-        job: "apply-lint-fixes",
-        paths: ["README.md"],
-        pullRequest: 31,
-        status: "would-commit",
+        reason: "no check on the head failed",
+        status: "skipped",
       })
     );
   });
 
-  it("warns of a refused fix", async () => {
-    const { deferred, log } = await fixWith(() =>
-      Promise.resolve({
-        headSha: HEAD,
-        paths: ["pnpm-lock.yaml"],
-        reason: "the fix changed files it has no reason to change",
-        refusedPaths: ["pnpm-lock.yaml"],
-        status: "refused" as const,
-      })
-    );
-
-    expect(deferred).toBeFalsy();
-    expect(log).toHaveBeenCalledWith(
-      "warn",
-      "Lint fix evaluated",
-      expect.objectContaining({
-        evaluationDeferred: false,
-        refusedPaths: ["pnpm-lock.yaml"],
-      })
-    );
-  });
-
-  it("asks for exemptions when pnpm refused to install for the release age", async () => {
-    const reading = {
-      result: "violations" as const,
-      violations: [
-        {
-          name: "playwright",
-          publishedAt: new Date("2026-10-07T18:01:58.238Z"),
-          version: "1.64.0",
-        },
-      ],
-    };
-
-    const exempt = vi.fn<typeof askReleaseAgeExemption>(() =>
-      Promise.resolve({
-        entries: ["playwright@1.64.0"],
-        headSha: HEAD,
-        status: "would-ask" as const,
-      })
-    );
-
-    const { deferred, log } = await fixWith(
-      () =>
-        Promise.resolve({
-          exitCode: 1,
-          headSha: HEAD,
-          output: "Error: ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION",
-          releaseAge: reading,
-          status: "failed" as const,
-          step: "install" as const,
-        }),
-      exempt
-    );
-
-    expect(exempt).toHaveBeenCalledWith(
-      expect.objectContaining({
-        botLogin: BOT,
-        dryRun: true,
-        headSha: HEAD,
-        reading,
-      })
-    );
-    expect(deferred).toBeFalsy();
-    expect(log).toHaveBeenCalledWith(
-      "info",
-      "Release age exemption evaluated",
-      expect.objectContaining({
-        entries: ["playwright@1.64.0"],
-        evaluationDeferred: false,
-        job: "exempt-release-age-violations",
-        modelInvoked: false,
-        status: "would-ask",
-      })
-    );
-  });
-
-  it("defers the evaluation to the push of the exemption it would commit", async () => {
-    const { deferred, log } = await fixWith(
-      () =>
-        Promise.resolve({
-          exitCode: 1,
-          headSha: HEAD,
-          output: "Error: ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION",
-          releaseAge: { reason: "unreadable", result: "unreadable" as const },
-          status: "failed" as const,
-          step: "install" as const,
-        }),
-      () =>
-        Promise.resolve({
-          approvedIn:
-            "https://github.com/publira/agents/pull/31#issuecomment-1",
-          entries: ["playwright@1.64.0"],
-          headSha: HEAD,
-          status: "would-commit" as const,
-          subject: "chore(deps): exempt playwright from minimumReleaseAge",
-        })
-    );
-
-    expect(deferred).toBeTruthy();
-    expect(log).toHaveBeenCalledWith(
-      "info",
-      "Release age exemption evaluated",
-      expect.objectContaining({ evaluationDeferred: true })
-    );
-  });
-
-  it("logs an exemption that threw", async () => {
-    const { deferred, log } = await fixWith(
-      () =>
-        Promise.resolve({
-          exitCode: 1,
-          headSha: HEAD,
-          output: "Error: ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION",
-          releaseAge: { reason: "unreadable", result: "unreadable" as const },
-          status: "failed" as const,
-          step: "install" as const,
-        }),
+  it("logs a session that did not start", async () => {
+    const log = await startWith(
+      () => Promise.resolve({ status: "planned", target: LINT_FIX_TARGET }),
       () => Promise.reject(new Error("Server Error"))
     );
 
-    expect(deferred).toBeFalsy();
-    expect(log).toHaveBeenCalledWith(
-      "error",
-      "Release age exemption failed",
-      expect.objectContaining({ error: "Server Error" })
-    );
-  });
-
-  it("logs a fix that threw", async () => {
-    const { deferred, log } = await fixWith(() =>
-      Promise.reject(new Error("Server Error"))
-    );
-
-    expect(deferred).toBeFalsy();
     expect(log).toHaveBeenCalledWith(
       "error",
       "Lint fix failed",
@@ -937,25 +840,26 @@ const sweepWithSandbox = async () => {
   const state = { mostRunning: 0, running: 0 };
   const regenerate = regenerateSlowly(state);
 
-  // Fixes the lint of #35 only.
-  const fixLint = vi.fn<typeof applyLintFixes>(({ pullNumber }) =>
+  // The lint check fails on #35 only.
+  const planFix = vi.fn<typeof planLintFix>(({ pullNumber }) =>
     Promise.resolve(
       pullNumber === 35
         ? {
-            checkPassed: true,
-            commitSha: "fixed",
-            headSha: HEAD,
-            output: undefined,
-            paths: ["README.md"],
-            status: "committed" as const,
+            status: "planned" as const,
+            target: { ...LINT_FIX_TARGET, pullNumber },
           }
         : {
-            headSha: HEAD,
-            reason: "no check on the head failed",
-            status: "skipped" as const,
+            result: {
+              headSha: HEAD,
+              reason: "no check on the head failed",
+              status: "skipped" as const,
+            },
+            status: "settled" as const,
           }
     )
   );
+
+  const startLintFix = vi.fn<StartLintFix>(() => Promise.resolve("session-1"));
 
   const evaluate = vi.fn<typeof evaluateRenovateUpdate>(() =>
     Promise.resolve()
@@ -966,45 +870,33 @@ const sweepWithSandbox = async () => {
   await evaluateRenovateUpdatesEverywhere({
     app,
     evaluate,
-    fixLint,
     log,
+    planFix,
     regenerate,
     sandbox,
     settings,
+    startLintFix,
   });
 
-  return { evaluate, fixLint, log, regenerate, state };
+  return { evaluate, log, planFix, regenerate, startLintFix, state };
 };
 
 describe(evaluateRenovateUpdatesEverywhere, () => {
-  it("applies the lint fixes to the heads the regeneration did not move", async () => {
-    const { fixLint, log } = await sweepWithSandbox();
+  it("starts the lint fix of the heads the regeneration did not move", async () => {
+    const { evaluate, planFix, startLintFix } = await sweepWithSandbox();
 
     expect(
-      fixLint.mock.calls.map(([options]) => options.pullNumber)
+      planFix.mock.calls.map(([options]) => options.pullNumber)
     ).toStrictEqual([31, 32, 34, 35, 36]);
-    expect(fixLint).toHaveBeenCalledWith(
-      expect.objectContaining({
-        botLogin: BOT,
-        createReadToken: expect.any(Function),
-        dryRun: false,
-        owner: "publira",
-        repo: "agents",
-        sandbox,
-      })
-    );
-    expect(log).toHaveBeenCalledWith(
-      "info",
-      "Lint fix evaluated",
-      expect.objectContaining({
-        commit: "fixed",
-        evaluationDeferred: true,
-        installation: 1,
-        job: "apply-lint-fixes",
-        modelInvoked: false,
-        pullRequest: 35,
-      })
-    );
+    expect(startLintFix).toHaveBeenCalledExactlyOnceWith({
+      ...LINT_FIX_TARGET,
+      installationId: 1,
+      pullNumber: 35,
+    });
+    // The evaluation goes on: approval refuses a head with a failed check.
+    expect(
+      evaluate.mock.calls.map(([options]) => options.pullNumber)
+    ).toStrictEqual([31, 32, 34, 35, 36]);
   });
 
   it("evaluates the open Renovate pull requests from the branch", async () => {
@@ -1054,19 +946,19 @@ describe(evaluateRenovateUpdatesEverywhere, () => {
     );
 
     const regenerate = vi.fn<typeof regenerateGeneratedOutput>();
-    const fixLint = vi.fn<typeof applyLintFixes>();
+    const planFix = vi.fn<typeof planLintFix>();
 
     await evaluateRenovateUpdatesEverywhere({
       app,
       evaluate,
-      fixLint,
+      planFix,
       regenerate,
       settings,
       log: vi.fn<Log>(),
     });
 
     expect(regenerate).not.toHaveBeenCalled();
-    expect(fixLint).not.toHaveBeenCalled();
+    expect(planFix).not.toHaveBeenCalled();
     expect(evaluate.mock.calls[0]?.[0].regeneration).toBeUndefined();
   });
 
@@ -1102,11 +994,10 @@ describe(evaluateRenovateUpdatesEverywhere, () => {
         pullRequest: 33,
       })
     );
-    // The bot's commits moved the heads of #33 and #35; their pushes are
-    // evaluated.
+    // The bot's commit moved the head of #33; its push is evaluated.
     expect(
       evaluate.mock.calls.map(([options]) => options.pullNumber)
-    ).toStrictEqual([31, 32, 34, 36]);
+    ).toStrictEqual([31, 32, 34, 35, 36]);
     expect(
       evaluate.mock.calls.every(
         ([options]) => options.regeneration === undefined
