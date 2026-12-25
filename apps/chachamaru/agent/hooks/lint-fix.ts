@@ -1,8 +1,8 @@
 import { defineHook } from "eve/hooks";
 import type { HookContext } from "eve/hooks";
 
-import { lintFixState } from "#agent/lib/lint-fix-state.ts";
-import { lintFixTargetOf } from "#agent/lib/lint-fix-target.ts";
+import { lintFixState } from "#agent/lib/lint-fix/state.ts";
+import { lintFixTargetOf } from "#agent/lib/lint-fix/target.ts";
 import { environment } from "#agent/sandbox.ts";
 import {
   countSteps,

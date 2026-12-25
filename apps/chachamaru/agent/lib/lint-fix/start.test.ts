@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { FUNCTION_DURATION_MS } from "#runtime/function-deadline.ts";
 
-import { startLintFixSession } from "./start-lint-fix.ts";
+import { startLintFixSession } from "./start.ts";
 
 const target = {
   askModel: true,

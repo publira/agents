@@ -6,6 +6,13 @@ Conventions for Chachamaru, the maintenance bot, on top of the repository's [AGE
 
 Chachamaru is an eve app deployed to Vercel. It hosts GitHub-facing maintenance jobs and uses eve where agentic behavior helps, while deterministic jobs run without invoking a model. `agent/` is the eve agent (model, instructions, channels, hooks, tools, sandbox); `src/jobs/` holds the deterministic jobs.
 
+Where a module goes depends on what it needs:
+
+- `packages/*` of the workspace: what needs neither the app nor eve, which is access to GitHub and the registries, and the policies, which are pure functions.
+- `src/`: what the bot does, as functions that get their clients, sandbox, and session record as arguments. It never imports from `agent/`, so its tests need no running eve session.
+- `agent/`: the files eve finds by their place, which connect `src/` to eve and hold no decision of a job.
+- `agent/lib/`: what several of those files share about an eve session, such as its state, what it is for, and how it starts. eve does not discover anything there. Each job that runs in sessions has a directory of its own, such as `agent/lib/lint-fix/`, and only what several jobs share sits in `agent/lib/` itself.
+
 The rest of `src/` is grouped by what a module works with, and nothing sits in `src/` itself:
 
 - `src/webhooks/`: the handlers of GitHub's webhook events;
@@ -14,7 +21,7 @@ The rest of `src/` is grouped by what a module works with, and nothing sits in `
 - `src/sandbox/`: the Vercel Sandboxes the jobs create, and reading what came out of them;
 - `src/runtime/`: what the deployment provides, its GitHub App, its switches, and its log.
 
-Each directory has a subpath import in `package.json`, such as `#jobs/*` for `./src/jobs/*`, so a module outside it imports `#jobs/evaluate-renovate-update.ts`. A new directory gets one too.
+Each directory has a subpath import in `package.json`, such as `#jobs/*` for `./src/jobs/*`, so a module outside it imports `#jobs/evaluate-renovate-update.ts`. A new directory gets one too. `#agent/*` covers all of `agent/`.
 
 ## Deterministic jobs and the agent
 
@@ -46,7 +53,7 @@ Every model the bot uses is an AI Gateway model ID in `src/ai/models.ts`, the ag
 
 The `eve` channel accepts Vercel OIDC and, under `eve dev`, localhost. Add an authenticator before exposing a route to anyone else. There are three exceptions. One is `GET /schemas/:name/:file` (`agent/channels/schemas.ts`), which serves the JSON Schemas of the files under `.chachamaru/`, such as `REGENERATION_CONFIG_JSON_SCHEMA` and `REVIEW_SIZE_CONFIG_JSON_SCHEMA` from `@publira/maintenance-policies`, each at its `$id`: it returns a public document generated from the parser's Zod definition and reaches neither the agent nor GitHub. Another is `POST /review-size` (`agent/channels/review-size.ts`), described under [Review size](#review-size). The last is `GET /` and `HEAD /` (`agent/channels/home.ts`), described under [Home page](#home-page).
 
-`agent/agent.ts` sets `defaultTools: false`, which leaves the agent only the tools under `agent/tools/`. Each is dynamic and offered only in the sessions it is for: the file tools and `bash` in the lint fix's, `check-release-age-exclusions` in the others, such as a maintainer's in the terminal UI. The instructions under `agent/instructions/` differ the same way. A new tool or instruction decides this with `lintFixTargetOf` (`agent/lib/lint-fix-target.ts`) too.
+`agent/agent.ts` sets `defaultTools: false`, which leaves the agent only the tools under `agent/tools/`. Each is dynamic and offered only in the sessions it is for: the file tools and `bash` in the lint fix's, `check-release-age-exclusions` in the others, such as a maintainer's in the terminal UI. The instructions under `agent/instructions/` differ the same way. A new tool or instruction decides this with `lintFixTargetOf` (`agent/lib/lint-fix/target.ts`) too.
 
 The skills update, which runs `npx skills update`, and the regeneration, which runs a repository's own generators, each do so in a Vercel Sandbox they create through `src/sandbox/runner.ts`, not in eve's. The job takes the runner as an argument, so tests run its commands on a local repository instead, and reads back what changed through `src/sandbox/git.ts`. The sandbox gets no credential of the App beyond a token that can only read the one repository, and only for a private repository; the job writes the commit and the pull request from the app runtime.
 
@@ -60,7 +67,7 @@ The lint fix runs in an eve session, one for each head. The job (`src/jobs/apply
 - `prepareLintFix` runs the automatic fix in the session's sandbox and commits it, or, when it leaves findings, returns the attempt for the model.
 - `finishLintFix` checks what the model changed and decides what to commit.
 
-`agent/hooks/lint-fix.ts` calls the last two around the model, on `turn.started` and `turn.settled`, and ends the session, so a fix that needs no model makes no model call. It also stops the model when its time or its steps are up. eve does not run a hook again that a stopped function cut off: the hook ends a session whose preparation is missing, and `startLintFixSession` (`agent/lib/start-lint-fix.ts`) ends one that never settled before it starts the head again.
+`agent/hooks/lint-fix.ts` calls the last two around the model, on `turn.started` and `turn.settled`, and ends the session, so a fix that needs no model makes no model call. It also stops the model when its time or its steps are up. eve does not run a hook again that a stopped function cut off: the hook ends a session whose preparation is missing, and `startLintFixSession` (`agent/lib/lint-fix/start.ts`) ends one that never settled before it starts the head again.
 
 The sessions belong to the `github-webhooks` channel, whose state says what a session is for. eve registers a channel by its routes, so one without a route cannot start a session.
 

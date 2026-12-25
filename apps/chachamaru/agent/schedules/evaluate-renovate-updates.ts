@@ -1,7 +1,7 @@
 import { defineSchedule } from "eve/schedules";
 
 import githubWebhooks from "#agent/channels/github-webhooks.ts";
-import { LINT_FIX_AUTH, LINT_FIX_MESSAGE } from "#agent/lib/start-lint-fix.ts";
+import { LINT_FIX_AUTH, LINT_FIX_MESSAGE } from "#agent/lib/lint-fix/start.ts";
 import { evaluateRenovateUpdatesEverywhere } from "#jobs/evaluate-renovate-update.ts";
 import { functionDeadline } from "#runtime/function-deadline.ts";
 import { getGitHubApp } from "#runtime/github-app.ts";

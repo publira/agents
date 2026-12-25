@@ -1,7 +1,7 @@
 import { defineChannel, POST } from "eve/channels";
 
-import { startLintFixSession } from "#agent/lib/start-lint-fix.ts";
-import type { GitHubSessionState } from "#agent/lib/start-lint-fix.ts";
+import { startLintFixSession } from "#agent/lib/lint-fix/start.ts";
+import type { GitHubSessionState } from "#agent/lib/lint-fix/start.ts";
 import type { LintFixSessionTarget } from "#jobs/lint-fix-session.ts";
 import { getGitHubApp, readGitHubAppConfig } from "#runtime/github-app.ts";
 import { createWebhookHandlers } from "#webhooks/handlers.ts";

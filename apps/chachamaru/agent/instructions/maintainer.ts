@@ -1,6 +1,6 @@
 import { defineDynamic, defineInstructions } from "eve/instructions";
 
-import { lintFixTargetOf } from "#agent/lib/lint-fix-target.ts";
+import { lintFixTargetOf } from "#agent/lib/lint-fix/target.ts";
 
 // For the maintainers' own sessions, from the terminal UI.
 const instructions = defineInstructions({
