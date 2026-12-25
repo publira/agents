@@ -117,14 +117,15 @@ describe(listAppWebhookDeliveries, () => {
   });
 
   it("keeps every digit of an ID that a number does not hold", async () => {
+    // `JSON.stringify` cannot write the ID as a number, as GitHub does.
+    const body = JSON.stringify([
+      { ...delivery(1, "2026-12-25T10:00:00Z"), id: "ID" },
+    ]).replace('"ID"', "2092012345678901249");
+
     const { octokit } = connect({
-      [LIST]: new Response(
-        JSON.stringify([delivery(1, "2026-12-25T10:00:00Z")]).replace(
-          '"id":1,',
-          '"id":2092012345678901249,'
-        ),
-        { headers: { "content-type": "application/json" } }
-      ),
+      [LIST]: new Response(body, {
+        headers: { "content-type": "application/json" },
+      }),
     });
 
     const [attempt] = await listAppWebhookDeliveries(octokit, {
