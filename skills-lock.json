@@ -1,8 +1,8 @@
 {
   "skills": {
     "create-pr": {
-      "commit": "985f2c5552974b6fe22c766ab854148db25149b3",
-      "computedHash": "5bc17f0f0232e554842118c47e8edb5eb210665737b4da0c14c8de2d026b4fdd",
+      "commit": "81396bcec22be4d4ce21eb9681f7061e1dc023ea",
+      "computedHash": "802efac38842e0378a64bee8bbe136e9a0fe5d2f61504c6378930dc0394bdced",
       "skillPath": "skills/create-pr/SKILL.md",
       "source": "publira/.github",
       "sourceType": "github"
