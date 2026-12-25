@@ -33,6 +33,7 @@ const fakePullRequest = (files: string[]) => {
           head: { sha: "head" },
           labels: [],
           state: "open",
+          title: "feat: x",
           user: { login: pull.author },
         });
       }

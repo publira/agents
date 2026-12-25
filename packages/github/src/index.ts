@@ -201,6 +201,10 @@ export type { ReviewThread, ReviewThreadComment } from "./review-thread.ts";
 
 export { listReviewThreads, resolveReviewThread } from "./review-thread.ts";
 
+export type { SquashMergeSettings } from "./squash-merge-settings.ts";
+
+export { getSquashMergeSettings } from "./squash-merge-settings.ts";
+
 export type { TagLocation } from "./tag.ts";
 
 export { getTagCommitSha } from "./tag.ts";

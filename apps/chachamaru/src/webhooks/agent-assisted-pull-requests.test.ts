@@ -27,6 +27,8 @@ const pullRequest = {
   labels: [],
   listedFileCount: 0,
   open: true,
+  squashCommit: { reason: "it passes", result: "accepted" as const },
+  title: "feat: x",
 };
 
 const forbidden = () =>
@@ -62,6 +64,7 @@ const setup = ({
       headSha: "head",
       reason: "1 missing",
       reviews: [5],
+      rules: [],
       status: "requested",
     })
   ),
@@ -161,6 +164,7 @@ describe(createAgentAssistedPullRequestHandlers, () => {
           minimizedReviews: undefined,
           reason: "1 missing",
           reviews: ["5"],
+          rules: [],
           status: "requested",
         }
       );
@@ -200,6 +204,7 @@ describe(createAgentAssistedPullRequestHandlers, () => {
   it.each<[string, Changes | undefined, number]>([
     ["reopened", undefined, 1],
     ["edited", { body: { from: "Old." } }, 0],
+    ["edited", { title: { from: "Old" } }, 0],
   ])(
     "reviews a pull request without labelling it on %s",
     async (action, changes, comments) => {
@@ -216,7 +221,7 @@ describe(createAgentAssistedPullRequestHandlers, () => {
   it.each<[string, Changes | undefined]>([
     ["closed", undefined],
     ["labeled", undefined],
-    ["edited", { title: { from: "Old" } }],
+    ["edited", {}],
   ])("leaves a pull request alone on %s with %o", async (action, changes) => {
     const { approve, context, handlers, label, read, review } = setup();
 
@@ -253,6 +258,7 @@ describe(createAgentAssistedPullRequestHandlers, () => {
           headSha: "head",
           reason: "no commit discloses an agent",
           reviews: [5],
+          rules: [],
           status: "dismissed",
         };
       }),
@@ -318,6 +324,7 @@ describe(createAgentAssistedPullRequestHandlers, () => {
           reason: "no commit discloses an agent",
           resolvedReviews: { error: "Forbidden", status: 403 },
           reviews: [5],
+          rules: [],
           status: "dismissed",
         })
       ),

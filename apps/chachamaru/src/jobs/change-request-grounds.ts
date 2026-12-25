@@ -1,4 +1,5 @@
 import {
+  COMMITLINT_PRESET,
   CONFIG_DIRECTORY,
   evaluateAgentDisclosures,
   evaluateConfigFiles,
@@ -15,6 +16,7 @@ import type {
 import { codeBlock } from "#sandbox/code-block.ts";
 
 import type { ReviewedPullRequest } from "./read-reviewed-pull-request.ts";
+import type { SquashCommitReading } from "./read-squash-commit.ts";
 
 /**
  * What the bot's one request for changes starts with, whatever its grounds
@@ -24,11 +26,16 @@ import type { ReviewedPullRequest } from "./read-reviewed-pull-request.ts";
  */
 export const CHANGE_REQUEST_MARKER = "<!-- chachamaru:agent-disclosures -->";
 
-// Starts the section of the files, below that of the disclosures, if any.
+// Each starts a section below the ones above it, if any: that of the squash
+// commit, and last that of the files.
+const SQUASH_COMMIT_SEPARATOR = "\n\n<!-- chachamaru:squash-commit -->\n\n";
 const CONFIG_FILES_SEPARATOR = "\n\n<!-- chachamaru:config-files -->\n\n";
 
 /** The reasons for which the bot requests changes. */
-export type ChangeRequestGroundName = "agent-disclosures" | "config-files";
+export type ChangeRequestGroundName =
+  | "agent-disclosures"
+  | "squash-commit"
+  | "config-files";
 
 /** What a request for changes says on each ground it is made on. */
 export type ChangeRequestSections = Partial<
@@ -42,15 +49,31 @@ export const formatChangeRequest = (sections: ChangeRequestSections): string =>
     ...(sections["agent-disclosures"] === undefined
       ? []
       : ["\n\n", sections["agent-disclosures"]]),
+    ...(sections["squash-commit"] === undefined
+      ? []
+      : [SQUASH_COMMIT_SEPARATOR, sections["squash-commit"]]),
     ...(sections["config-files"] === undefined
       ? []
       : [CONFIG_FILES_SEPARATOR, sections["config-files"]]),
   ].join("");
 
+/** Splits a text at the first separator in it, if any. */
+const splitAt = (
+  text: string,
+  separator: string
+): [string, string | undefined] => {
+  const index = text.indexOf(separator);
+
+  return index === -1
+    ? [text, undefined]
+    : [text.slice(0, index), text.slice(index + separator.length)];
+};
+
 /**
  * Reads the sections back from the body of a request for changes. Nothing in
- * the section of the disclosures, which quotes single lines only, can pass for
- * the separator, and what follows the first one all belongs to the files.
+ * the sections of the disclosures and the squash commit, which quote single
+ * lines only, can pass for a separator, and what follows the first one of the
+ * files all belongs to them.
  */
 export const readChangeRequest = (body: string): ChangeRequestSections => {
   const text = body
@@ -58,19 +81,19 @@ export const readChangeRequest = (body: string): ChangeRequestSections => {
     .replaceAll("\r\n", "\n")
     .slice(CHANGE_REQUEST_MARKER.length);
 
-  const separator = text.indexOf(CONFIG_FILES_SEPARATOR);
+  const [messages, configFiles] = splitAt(text, CONFIG_FILES_SEPARATOR);
 
-  const disclosures = (
-    separator === -1 ? text : text.slice(0, separator)
-  ).trim();
+  const [disclosures, squashCommit] = splitAt(
+    messages,
+    SQUASH_COMMIT_SEPARATOR
+  );
 
   return {
-    ...(disclosures !== "" && { "agent-disclosures": disclosures }),
-    ...(separator !== -1 && {
-      "config-files": text
-        .slice(separator + CONFIG_FILES_SEPARATOR.length)
-        .trim(),
+    ...(disclosures.trim() !== "" && {
+      "agent-disclosures": disclosures.trim(),
     }),
+    ...(squashCommit !== undefined && { "squash-commit": squashCommit.trim() }),
+    ...(configFiles !== undefined && { "config-files": configFiles.trim() }),
   };
 };
 
@@ -157,6 +180,66 @@ const judgeDisclosures = (
     : verdict;
 };
 
+const PRESET_URL =
+  "https://github.com/publira/commitlint-config/tree/main/packages/commitlint-config#readme";
+
+// commitlint can quote the message, so its text is kept to one line, and shown
+// in a code block like the header.
+const squashCommitSection = ({
+  broken,
+  header,
+}: Extract<SquashCommitReading, { result: "rejected" }>) =>
+  [
+    `A squash merge takes this pull request's title and description as its commit message, which would not pass [\`${COMMITLINT_PRESET}\`](${PRESET_URL}). Its header would be:`,
+    codeBlock(header, "text"),
+    "commitlint reports:",
+    codeBlock(
+      broken
+        .map(
+          ({ message, name }) => `${message.replaceAll(/\s+/gu, " ")} [${name}]`
+        )
+        .join("\n"),
+      "text"
+    ),
+    "Edit the title or the description so that the message passes. GitHub adds the number to the title, and it counts toward the length of the header.",
+    "Chachamaru takes this request back once it does.",
+  ].join("\n\n");
+
+const judgeSquashCommit = ({
+  draft,
+  open,
+  squashCommit,
+}: ReviewedPullRequest): ChangeRequestVerdict => {
+  if (!open) {
+    return { action: "leave", reason: "it is not open" };
+  }
+
+  if (draft) {
+    return { action: "leave", reason: "it is a draft" };
+  }
+
+  switch (squashCommit.result) {
+    case "accepted": {
+      return { action: "clear", reason: squashCommit.reason };
+    }
+
+    case "unknown": {
+      return { action: "leave", reason: squashCommit.reason };
+    }
+
+    default: {
+      return {
+        action: "request",
+        objection:
+          "its title and description would not pass commitlint as the squash commit",
+        // Only the rules' names: their messages can quote the description.
+        reason: `squash commit: ${squashCommit.broken.map(({ name }) => name).join(", ")}`,
+        section: squashCommitSection(squashCommit),
+      };
+    }
+  }
+};
+
 // A reason can quote the file, so it is shown in a code block too.
 const configFilesSection = (invalid: readonly InvalidConfigFile[]) =>
   [
@@ -191,6 +274,7 @@ export const judgeChangeRequestGrounds = (
 ): Record<ChangeRequestGroundName, ChangeRequestVerdict> => ({
   "agent-disclosures": judgeDisclosures(pullRequest, reviewer),
   "config-files": judgeConfigFiles(pullRequest),
+  "squash-commit": judgeSquashCommit(pullRequest),
 });
 
 /** Why the bot would request changes on the pull request, if it would. */

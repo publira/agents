@@ -73,6 +73,30 @@ const page = (nodes: unknown[]) => ({
   pageInfo: { endCursor: null, hasNextPage: false },
 });
 
+/**
+ * What GitHub answers about the repository itself, which adopted the
+ * commitlint preset and squashes with a pull request's title and body.
+ */
+const answerRepository = (path: string): Response | undefined => {
+  if (path === REPOSITORY) {
+    return Response.json({
+      allow_squash_merge: true,
+      squash_merge_commit_message: "PR_BODY",
+      squash_merge_commit_title: "PR_TITLE",
+    });
+  }
+
+  return path === `${REPOSITORY}/contents/package.json`
+    ? Response.json({
+        content: Buffer.from(
+          '{"devDependencies":{"@publira/commitlint-config":"0.1.1"}}'
+        ).toString("base64"),
+        encoding: "base64",
+        type: "file",
+      })
+    : undefined;
+};
+
 interface FakePull {
   author: string;
   body: string;
@@ -87,6 +111,7 @@ interface FakePull {
   repository: boolean;
   sha: string;
   state: string;
+  title: string;
   /** Commits GitHub counts but does not list. */
   unlisted: number;
 }
@@ -109,6 +134,7 @@ export const fakeReviewedPullRequest = (
     repository: true,
     sha: HEAD,
     state: "open",
+    title: "feat: x",
     unlisted: 0,
   };
 
@@ -330,6 +356,7 @@ export const fakeReviewedPullRequest = (
           },
           labels: [],
           state: pull.state,
+          title: pull.title,
           user: { login: pull.author },
         });
       }
@@ -402,15 +429,17 @@ export const fakeReviewedPullRequest = (
       url.pathname === `${PULL}/files` ||
       url.pathname.startsWith(`${REPOSITORY}/contents/`);
 
-    const response = readsFiles
-      ? answerFiles(url.pathname)
-      : answer(
-          method,
-          url.pathname,
-          request.parse(
-            init?.body === undefined ? {} : JSON.parse(String(init.body))
-          )
-        );
+    const response =
+      answerRepository(url.pathname) ??
+      (readsFiles
+        ? answerFiles(url.pathname)
+        : answer(
+            method,
+            url.pathname,
+            request.parse(
+              init?.body === undefined ? {} : JSON.parse(String(init.body))
+            )
+          ));
 
     Object.defineProperty(response, "url", { value: url.href });
 

@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { parseRootPackageJson } from "./root-package-json.ts";
 
 /** The subject of the bot's commit of the automatic lint fixes. */
 export const LINT_FIX_COMMIT_SUBJECT =
@@ -14,12 +14,6 @@ const isLintPackageManager = (
 // The linter whose `check` and `fix` the bot runs.
 const ULTRACITE = "ultracite";
 
-const packageJson = z.looseObject({
-  dependencies: z.record(z.string(), z.unknown()).optional(),
-  devDependencies: z.record(z.string(), z.unknown()).optional(),
-  packageManager: z.string().optional(),
-});
-
 export type LintSetupVerdict =
   | { result: "ultracite"; packageManager: LintPackageManager }
   | { result: "skipped"; reason: string };
@@ -30,36 +24,20 @@ export type LintSetupVerdict =
  * which installs it and runs it.
  */
 export const readLintSetup = (source: string): LintSetupVerdict => {
-  let value: unknown;
+  const parsed = parseRootPackageJson(source);
 
-  try {
-    value = JSON.parse(source);
-  } catch {
-    return { reason: "the root package.json is not JSON", result: "skipped" };
+  if ("reason" in parsed) {
+    return { reason: parsed.reason, result: "skipped" };
   }
 
-  const parsed = packageJson.safeParse(value);
-
-  if (!parsed.success) {
-    return {
-      reason: "the root package.json is not a package manifest",
-      result: "skipped",
-    };
-  }
-
-  const {
-    dependencies = {},
-    devDependencies = {},
-    packageManager,
-  } = parsed.data;
-
-  if (!(ULTRACITE in dependencies || ULTRACITE in devDependencies)) {
+  if (!parsed.packageJson.dependencies.has(ULTRACITE)) {
     return {
       reason: "the root package.json does not depend on ultracite",
       result: "skipped",
     };
   }
 
+  const { packageManager } = parsed.packageJson;
   const name = packageManager?.split("@", 1)[0];
 
   if (!isLintPackageManager(name)) {

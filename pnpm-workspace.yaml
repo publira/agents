@@ -10,6 +10,7 @@ minimumReleaseAgeExclude:
 
 # Versions shared by more than one workspace package.
 catalog:
+  "@publira/commitlint-config": 0.1.1
   "@types/node": 26.6.12
   tsdown: 0.23.11
   typescript: 7.1.2

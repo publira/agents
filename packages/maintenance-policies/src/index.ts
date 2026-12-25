@@ -274,6 +274,18 @@ export {
   scoreReviewSize,
 } from "./review-size.ts";
 
+export type {
+  SquashCheckScope,
+  SquashCheckScopeInput,
+  SquashMessageInput,
+} from "./squash-commit.ts";
+
+export {
+  COMMITLINT_PRESET,
+  composeSquashMessage,
+  evaluateSquashCheckScope,
+} from "./squash-commit.ts";
+
 export type { TrailerTrimVerdict } from "./trailer-trim.ts";
 
 export { evaluateTrailerTrim } from "./trailer-trim.ts";

@@ -9,7 +9,8 @@ import {
   summarizeRequestChangesResult,
 } from "./request-changes.ts";
 
-const PULL = "/repos/publira/agents/pulls/70";
+const REPOSITORY = "/repos/publira/agents";
+const PULL = `${REPOSITORY}/pulls/70`;
 const BOT = "chachamaru-bot[bot]";
 const CLAUDE = "Assisted-by: Claude Code:claude-opus-5-5";
 const CODEX = "Assisted-by: Codex CLI:gpt-5";
@@ -23,6 +24,11 @@ interface Review {
   commit_id: string;
   state: string;
   user: { login: string };
+}
+
+interface FakeRepository {
+  manifest: { devDependencies: Record<string, string> };
+  settings: Record<string, boolean | string>;
 }
 
 const reviewRequest = z.object({
@@ -45,6 +51,17 @@ const fakePullRequest = () => {
     unlisted: 0,
     messages: [`feat: x\n\n${CLAUDE}`],
     sha: "head",
+    title: "feat: x",
+  };
+
+  /** How the repository squashes, and its default branch's package.json. */
+  const repository: FakeRepository = {
+    manifest: { devDependencies: { "@publira/commitlint-config": "0.1.1" } },
+    settings: {
+      allow_squash_merge: true,
+      squash_merge_commit_message: "PR_BODY",
+      squash_merge_commit_title: "PR_TITLE",
+    },
   };
 
   /** The source of each file it changes, by path; `null` once deleted. */
@@ -104,8 +121,25 @@ const fakePullRequest = () => {
     });
   };
 
-  /** The files it changes, or what one of them holds. */
+  /**
+   * The repository's settings and manifest, the files the pull request
+   * changes, or what one of them holds.
+   */
   const answerFiles = (path: string): Response | undefined => {
+    if (path === REPOSITORY) {
+      return Response.json(repository.settings);
+    }
+
+    if (path === `${REPOSITORY}/contents/package.json`) {
+      return Response.json({
+        content: Buffer.from(JSON.stringify(repository.manifest)).toString(
+          "base64"
+        ),
+        encoding: "base64",
+        type: "file",
+      });
+    }
+
     if (path === `${PULL}/files`) {
       return Response.json(
         [...files].map(([filename, source]) => ({
@@ -117,7 +151,7 @@ const fakePullRequest = () => {
 
     const source =
       files.get(
-        decodeURIComponent(path).replace("/repos/publira/agents/contents/", "")
+        decodeURIComponent(path).replace(`${REPOSITORY}/contents/`, "")
       ) ?? undefined;
 
     return source === undefined
@@ -153,6 +187,7 @@ const fakePullRequest = () => {
         head: { sha: pull.sha },
         labels: [],
         state: "open",
+        title: pull.title,
         user: { login: pull.author },
       });
     }
@@ -250,6 +285,7 @@ const fakePullRequest = () => {
     files,
     hidden,
     pull,
+    repository,
     reviews,
     writes,
     refuseDismissals: (status: number) => {
@@ -282,6 +318,7 @@ describe(requestChanges, () => {
       headSha: "head",
       reason: "Assisted-by trailers: 1 missing",
       reviews: [1],
+      rules: [],
       status: "requested",
     });
     await expect(github.run()).resolves.toMatchObject({
@@ -302,7 +339,7 @@ describe(requestChanges, () => {
       status: "dismissed",
     });
     expect(github.dismissals).toStrictEqual([
-      "No change is needed any more: the body ends with the disclosures of its commits; it changes no file under .chachamaru/ that the bot reads.",
+      "No change is needed any more: the body ends with the disclosures of its commits; it changes no file under .chachamaru/ that the bot reads; its squash commit would pass commitlint.",
     ]);
     await expect(github.run()).resolves.toMatchObject({ status: "left" });
 
@@ -473,7 +510,7 @@ describe(requestChanges, () => {
 
     await expect(github.run()).resolves.toMatchObject({
       reason:
-        "no commit discloses an agent; it changes no file under .chachamaru/ that the bot reads",
+        "no commit discloses an agent; it changes no file under .chachamaru/ that the bot reads; its squash commit would pass commitlint",
       resolvedReviews: { minimized: 1 },
       status: "dismissed",
     });
@@ -804,6 +841,194 @@ describe("requestChanges for the files that configure the bot", () => {
   });
 });
 
+const BAD_TITLE = "Add a check";
+
+/** A pull request whose only fault is its title. */
+const fakeBadTitle = (title = BAD_TITLE) => {
+  const github = fakePullRequest();
+  github.pull.title = title;
+  github.pull.body = FIXED;
+
+  return github;
+};
+
+describe("requestChanges for the squash commit's message", () => {
+  it.each([
+    [BAD_TITLE, ["subject-empty", "type-empty"]],
+    // 95 characters, and 101 with the number.
+    [`feat: ${"x".repeat(89)}`, ["header-max-length"]],
+    ["feat: 確認を追加", ["publira/header-cjk"]],
+  ])("requests changes for the title %s", async (title, rules) => {
+    const github = fakeBadTitle(title);
+
+    await expect(github.run()).resolves.toStrictEqual({
+      commits: 1,
+      files: [],
+      headSha: "head",
+      reason: `squash commit: ${rules.join(", ")}`,
+      reviews: [1],
+      status: "requested",
+      rules,
+    });
+
+    const body = github.reviews[0]?.body ?? "";
+
+    expect(body.startsWith(CHANGE_REQUEST_MARKER)).toBeTruthy();
+    expect(body).toContain(`\`\`\`text\n${title} (#70)\n\`\`\``);
+    expect(body).not.toContain("`Assisted-by`");
+    expect(
+      Array.from(body.matchAll(/ \[(?<rule>[\w/-]+)\]$/gmu), ([, rule]) => rule)
+    ).toStrictEqual(rules);
+  });
+
+  it("requests changes for the description", async () => {
+    const github = fakeBadTitle("feat: x");
+    github.pull.messages = ["feat: x"];
+    github.pull.body = "Text.\n\nAssisted-by: Claude Code:";
+
+    await expect(github.run()).resolves.toMatchObject({
+      rules: ["publira/assisted-by-format"],
+      status: "requested",
+    });
+  });
+
+  it("dismisses the request once the title passes, on the same head", async () => {
+    const github = fakeBadTitle();
+    await github.run();
+
+    github.pull.title = "feat: add a check";
+
+    await expect(github.run()).resolves.toMatchObject({
+      resolvedReviews: { minimized: 1 },
+      reviews: [1],
+      rules: [],
+      status: "dismissed",
+    });
+    expect(github.states()).toStrictEqual(["DISMISSED"]);
+    expect(github.hidden).toStrictEqual([1]);
+  });
+
+  it("shares one request with the other grounds until none is left", async () => {
+    const github = fakeBadTitle();
+    github.pull.body = "Text.";
+    github.files.set(REGENERATE, INVALID);
+
+    const corrections = [
+      () => {
+        // The first delivery corrects nothing.
+      },
+      () => {
+        github.pull.body = FIXED;
+      },
+      () => {
+        github.files.set(REGENERATE, VALID);
+      },
+      () => {
+        github.pull.title = "feat: x";
+      },
+    ];
+
+    const seen: unknown[] = [];
+
+    for (const correct of corrections) {
+      correct();
+      // oxlint-disable-next-line no-await-in-loop -- one delivery after another
+      const { status } = await github.run();
+      const text = github.reviews[0]?.body ?? "";
+
+      seen.push([
+        status,
+        text.includes(CLAUDE),
+        text.includes("[type-empty]"),
+        text.includes(REGENERATE),
+      ]);
+    }
+
+    expect(seen).toStrictEqual([
+      ["requested", true, true, true],
+      ["updated", false, true, true],
+      ["updated", false, true, false],
+      ["dismissed", false, true, false],
+    ]);
+    expect(github.states()).toStrictEqual(["DISMISSED"]);
+  });
+
+  it("keeps in the request each ground it cannot judge now", async () => {
+    const github = fakeBadTitle();
+    github.pull.body = "Text.";
+    github.files.set(REGENERATE, INVALID);
+    await github.run();
+
+    github.pull.unlisted = 250;
+    github.repository.settings = {};
+    github.files.set(REGENERATE, VALID);
+
+    await expect(github.run()).resolves.toMatchObject({ status: "updated" });
+    expect(github.states()).toStrictEqual(["CHANGES_REQUESTED"]);
+
+    const body = github.reviews[0]?.body ?? "";
+
+    expect(
+      [CLAUDE, "[type-empty]", REGENERATE].map((text) => body.includes(text))
+    ).toStrictEqual([true, true, false]);
+    await expect(github.run()).resolves.toMatchObject({ status: "left" });
+  });
+
+  it.each([
+    [
+      "lacks the preset",
+      ({ repository }: ReturnType<typeof fakePullRequest>) => {
+        repository.manifest.devDependencies = {};
+      },
+    ],
+    [
+      "squashes with the commits' messages",
+      ({ repository }: ReturnType<typeof fakePullRequest>) => {
+        repository.settings.squash_merge_commit_message = "COMMIT_MESSAGES";
+      },
+    ],
+    [
+      "does not show its settings",
+      ({ repository }: ReturnType<typeof fakePullRequest>) => {
+        repository.settings = {};
+      },
+    ],
+  ])("leaves a repository alone that %s", async (_label, change) => {
+    const github = fakeBadTitle();
+    change(github);
+
+    await expect(github.run()).resolves.toMatchObject({
+      rules: [],
+      status: "left",
+    });
+    expect(github.reviews).toStrictEqual([]);
+  });
+
+  it("leaves Renovate's title and a draft's alone", async () => {
+    const github = fakeBadTitle();
+    github.pull.author = "renovate[bot]";
+
+    await expect(github.run()).resolves.toMatchObject({ status: "left" });
+
+    github.pull.author = "ykzts";
+    github.pull.draft = true;
+
+    await expect(github.run()).resolves.toMatchObject({ status: "left" });
+    expect(github.writes).toStrictEqual([]);
+  });
+
+  it("logs nothing the author wrote", async () => {
+    const github = fakeBadTitle("Secret 名前");
+
+    const logged = JSON.stringify(
+      summarizeRequestChangesResult(await github.run())
+    );
+
+    expect(logged).toContain("publira/header-cjk");
+    expect(logged).not.toMatch(/Secret|名前/u);
+  });
+});
+
 describe(summarizeRequestChangesResult, () => {
   it("logs the decision without a model", () => {
     expect(
@@ -813,6 +1038,7 @@ describe(summarizeRequestChangesResult, () => {
         headSha: "head",
         reason: "1 missing",
         reviews: [1],
+        rules: ["type-empty"],
         status: "requested",
       })
     ).toStrictEqual({
@@ -825,6 +1051,7 @@ describe(summarizeRequestChangesResult, () => {
       modelInvoked: false,
       reason: "1 missing",
       reviews: ["1"],
+      rules: ["type-empty"],
       status: "requested",
     });
   });
@@ -844,6 +1071,7 @@ describe(summarizeRequestChangesResult, () => {
           files: [],
           headSha: "head",
           reason: "no commit discloses an agent",
+          rules: [],
           status: "left",
           resolvedReviews,
         })

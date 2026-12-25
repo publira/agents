@@ -35,6 +35,8 @@ export type RequestChangesResult = {
   /** The files that configure the bot it read at the head. */
   files: string[];
   headSha: string;
+  /** The rules of commitlint that its squash commit would break. */
+  rules: string[];
   /** Set once the check passed, except in a dry run. */
   resolvedReviews?: ResolvedReviews;
 } & (
@@ -83,6 +85,7 @@ type Plan =
 
 const GROUNDS = [
   "agent-disclosures",
+  "squash-commit",
   "config-files",
 ] as const satisfies ChangeRequestGroundName[];
 
@@ -267,12 +270,13 @@ const MAX_WRITES = 3;
 /**
  * Requests changes on a pull request for as long as one of the grounds of
  * `judgeChangeRequestGrounds` calls for it: the `Assisted-by` trailers that
- * end its body differ from those of its commits, or it leaves a file that
- * configures the bot invalid. It dismisses the request once none does. No
- * model is asked, and the pull request is left to its author; the request
- * names the command of `trimAfterTrailers` when that would correct the body.
- * It then minimizes its dismissed requests as resolved; a failure to do so
- * leaves them dismissed, for the next evaluation that passes to minimize.
+ * end its body differ from those of its commits, its title and body would not
+ * pass commitlint as the squash commit, or it leaves a file that configures
+ * the bot invalid. It dismisses the request once none does. No model is asked,
+ * and the pull request is left to its author; the request names the command of
+ * `trimAfterTrailers` when that would correct the body. It then minimizes its
+ * dismissed requests as resolved; a failure to do so leaves them dismissed,
+ * for the next evaluation that passes to minimize.
  *
  * One change request stands at a time, for all grounds together: GitHub counts
  * only the last review of one reviewer, so dismissing the request for one
@@ -282,9 +286,9 @@ const MAX_WRITES = 3;
  * the reviews that start with {@link CHANGE_REQUEST_MARKER} are its own to
  * change.
  *
- * The body can change without a new head, and events can arrive late or
- * together, so the job reads the pull request again before each write, and
- * once more after it: a fix made while it submitted a request, whose own
+ * The title and the body can change without a new head, and events can arrive
+ * late or together, so the job reads the pull request again before each write,
+ * and once more after it: a fix made while it submitted a request, whose own
  * event found nothing to dismiss, must not leave the request standing.
  */
 export const requestChanges = async (
@@ -296,6 +300,10 @@ export const requestChanges = async (
     commits: pullRequest.commits.length,
     files: pullRequest.configFiles.map(({ path }) => path),
     headSha: pullRequest.headSha,
+    rules:
+      pullRequest.squashCommit.result === "rejected"
+        ? pullRequest.squashCommit.broken.map(({ name }) => name)
+        : [],
   });
 
   const first = await plan(pullRequest, options);
@@ -386,6 +394,7 @@ export const summarizeRequestChangesResult = (
     modelInvoked: false,
     reason: result.reason,
     reviews: "reviews" in result ? result.reviews.map(String) : undefined,
+    rules: result.rules,
     status: result.status,
   };
 };
