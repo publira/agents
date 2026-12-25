@@ -18,8 +18,8 @@
     "eslint-plugin-github": "6.1.2",
     "eslint-plugin-sonarjs": "4.2.3",
     "lefthook": "2.3.3",
-    "oxfmt": "0.83.0",
-    "oxlint": "1.98.0",
+    "oxfmt": "0.84.0",
+    "oxlint": "1.99.0",
     "turbo": "2.11.17",
     "typescript": "catalog:",
     "ultracite": "8.4.0"
