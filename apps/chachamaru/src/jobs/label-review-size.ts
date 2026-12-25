@@ -26,6 +26,11 @@ export interface LabelReviewSizeOptions extends PullRequestLocation {
   /** Decides without changing anything. */
   dryRun?: boolean;
   /**
+   * Scores a pull request that gets no label too, such as one that carries a
+   * label, to tell its score.
+   */
+  scoreAlways?: boolean;
+  /**
    * How long to give the author to set a label of their own, in
    * milliseconds.
    */
@@ -60,6 +65,7 @@ export const labelReviewSize = async ({
   repo,
   pullNumber,
   dryRun = false,
+  scoreAlways = false,
   authorLabelDelay = AUTHOR_LABEL_DELAY_MS,
 }: LabelReviewSizeOptions): Promise<LabelReviewSizeResult> => {
   const reading = await readReviewSizeConfig(octokit, { owner, repo });
@@ -92,7 +98,7 @@ export const labelReviewSize = async ({
 
   const { changedFiles, refusal } = await readPullRequest();
 
-  if (refusal !== undefined) {
+  if (refusal !== undefined && !scoreAlways) {
     return left(refusal);
   }
 
@@ -124,6 +130,10 @@ export const labelReviewSize = async ({
     gitattributes,
     weights,
   });
+
+  if (refusal !== undefined) {
+    return { ...left(refusal), label, score };
+  }
 
   const labelState = await getRepositoryLabelState(octokit, {
     name: label,

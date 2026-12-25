@@ -9,6 +9,7 @@ import { createReleaseHandlers } from "./releases.ts";
 import { createRenovateUpdateHandlers } from "./renovate-updates.ts";
 import type { RenovateUpdateHandlerOptions } from "./renovate-updates.ts";
 import { createReviewSizeLabelHandlers } from "./review-size-labels.ts";
+import { createStatusCommandHandlers } from "./status-commands.ts";
 import { createTrimCommandHandlers } from "./trim-commands.ts";
 
 /**
@@ -27,6 +28,7 @@ export const createWebhookStepHandlers = (): WebhookHandlerSets => ({
   "release-age-exemptions": createReleaseAgeExemptionHandlers(),
   releases: createReleaseHandlers(),
   "review-size-labels": createReviewSizeLabelHandlers(),
+  "status-commands": createStatusCommandHandlers(),
   "trim-commands": createTrimCommandHandlers(),
 });
 

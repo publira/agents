@@ -12,10 +12,12 @@ import type { Log } from "#runtime/log.ts";
 
 import { createApprovalCommandHandlers } from "./approval-commands.ts";
 import { combineWebhookHandlers } from "./receive-webhook.ts";
+import { createStatusCommandHandlers } from "./status-commands.ts";
 import { createTrimCommandHandlers } from "./trim-commands.ts";
 
 const APPROVE = "@chachamaru-bot approve";
 const TRIM = "@chachamaru-bot trim-after-trailers";
+const STATUS = "@chachamaru-bot status";
 const REACTION = "POST /repos/publira/agents/issues/comments/50/reactions";
 
 const DISCLOSURE = "Assisted-by: Claude Code";
@@ -42,6 +44,7 @@ const setup = ({
 
   const handlers = combineWebhookHandlers(
     createApprovalCommandHandlers({ approve, readSettings }),
+    createStatusCommandHandlers({ readSettings }),
     createTrimCommandHandlers({ readSettings })
   );
 
@@ -130,6 +133,18 @@ describe("the acknowledgement of a command", () => {
       expect(github.writes).toStrictEqual([REACTION]);
     }
   );
+
+  it("reacts to the comment before the bot answers with the status", async () => {
+    const github = setup();
+
+    await github.deliver(STATUS);
+
+    expect([...github.reactions]).toStrictEqual(["eyes"]);
+    expect(github.writes).toStrictEqual([
+      REACTION,
+      "POST /repos/publira/agents/issues/70/comments",
+    ]);
+  });
 
   it("reacts when the operation then fails", async () => {
     const github = setup({
@@ -231,7 +246,7 @@ describe("the acknowledgement of a command", () => {
     expect(github.writes).toStrictEqual([]);
   });
 
-  it.each([APPROVE, TRIM])(
+  it.each([APPROVE, STATUS, TRIM])(
     "does not react to %s by someone who cannot write",
     async (command) => {
       const github = setup();

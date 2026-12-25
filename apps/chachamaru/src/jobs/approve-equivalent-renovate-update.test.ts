@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   approveEquivalentRenovateUpdate,
   createPrecedentScanCache,
+  withPublicDetails,
 } from "./approve-equivalent-renovate-update.ts";
 import { approvalCommandMarker } from "./approve-on-command.ts";
 import { CHANGE_REQUEST_MARKER } from "./change-request-grounds.ts";
@@ -129,6 +130,7 @@ const permissionResponse = (permission: string, refusal?: number) =>
       );
 
 const precedentPull = (fields: JsonObject = {}) => ({
+  base: { repo: { private: false } },
   body: renovateBody(turbo),
   head: { sha: PRECEDENT_HEAD },
   html_url: "https://github.com/publira/website/pull/120",
@@ -824,6 +826,46 @@ describe(approveEquivalentRenovateUpdate, () => {
     });
     expect(github.writes).toStrictEqual([]);
   });
+
+  it.each([
+    [
+      "an approved one",
+      [humanApproval],
+      "publira/website#120 made the same updates, and ykzts approved the head it was merged at",
+      "a pull request in a private repository made the same updates, and a maintainer approved the head it was merged at",
+    ],
+    [
+      "one nobody approved",
+      [],
+      "publira/website#120 made the same updates, but no maintainer approved the head it was merged at",
+      "a pull request in a private repository made the same updates, but does not count as a precedent, for a reason that the bot's log names",
+    ],
+  ])(
+    "keeps the name of a private repository from the public details of %s",
+    async (_label, precedentReviews, detail, publicDetail) => {
+      const github = fakeGitHub({
+        precedents: [
+          precedentPull({ base: { repo: { private: true } } }),
+          precedentPull({ base: { repo: { private: true } } }),
+        ],
+        precedentReviews,
+      });
+
+      const result = await run(github, { dryRun: true });
+
+      const precedentOf = (read: typeof result) =>
+        "conditions" in read
+          ? read.conditions.find(({ condition }) => condition === "precedent")
+          : undefined;
+
+      expect(precedentOf(result)?.detail).toContain(detail);
+      expect(precedentOf(withPublicDetails(result))).toStrictEqual({
+        condition: "precedent",
+        detail: publicDetail,
+        passed: precedentReviews.length > 0,
+      });
+    }
+  );
 
   it("takes the approval of someone who can write to the precedent's repository", async () => {
     // A member whose membership is private, as the App reads the review.

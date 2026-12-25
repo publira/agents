@@ -1,5 +1,5 @@
 // A stand-in for the GitHub API in the tests of the jobs that approve a pull
-// request on somebody else's word.
+// request on somebody else's word, or that a comment gives a command to.
 import { createGitHubClient } from "@publira/github";
 import { vi } from "vitest";
 import { z } from "zod";
@@ -7,6 +7,10 @@ import { z } from "zod";
 const REPOSITORY = "/repos/publira/agents";
 const PULL = `${REPOSITORY}/pulls/70`;
 const REACTIONS = `${REPOSITORY}/issues/comments/50/reactions`;
+
+// The comments of the pull request, or one of them, but not its reactions.
+const COMMENTS =
+  /^\/repos\/publira\/agents\/issues\/(?:70\/comments|comments\/\d+)$/u;
 
 export const BOT = "chachamaru-bot[bot]";
 export const HEAD = "4658aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -27,6 +31,14 @@ export interface FakeComment {
   fullDatabaseId: string;
   lastEditedAt: string | null;
   url: string;
+}
+
+/** A comment that the bot posted, as the REST API returns it. */
+export interface PostedComment {
+  body: string;
+  created_at: string;
+  id: number;
+  user: { login: string };
 }
 
 export interface FakeThread {
@@ -105,6 +117,8 @@ interface FakePull {
   editedAt: string | null;
   /** The source of each file it adds, by path. */
   files: Record<string, string>;
+  /** The names of its labels. */
+  labels: string[];
   messages: string[];
   pushedAt: string;
   /** Whether the repository of its branch still exists. */
@@ -129,6 +143,7 @@ export const fakeReviewedPullRequest = (
     draft: false,
     editedAt: null,
     files: {},
+    labels: [],
     messages: ["feat: x"],
     pushedAt: "2026-12-23T06:00:00Z",
     repository: true,
@@ -168,6 +183,11 @@ export const fakeReviewedPullRequest = (
   const unresolvable = new Set<string>();
   /** The dismissals among the pull request's events. */
   const events: DismissedEvent[] = [];
+
+  /** The files of the default branch, by path. */
+  const defaultBranch: Record<string, string> = {};
+  /** The comments posted on the pull request through the REST API. */
+  const posted: PostedComment[] = [];
 
   /** The IDs of the reviews that are minimized. */
   const minimized: string[] = [];
@@ -257,9 +277,19 @@ export const fakeReviewedPullRequest = (
     return Response.json({
       data: {
         repository: {
+          autoMergeAllowed: true,
+          mergeCommitAllowed: false,
+          rebaseMergeAllowed: false,
+          squashMergeAllowed: true,
           issueOrPullRequest: { comments: page(comments) },
           pullRequest: {
+            autoMergeRequest: null,
+            baseRefName: "main",
             headRefOid: pull.sha,
+            id: "PR_70",
+            mergeQueueEntry: null,
+            mergeStateStatus: "CLEAN",
+            state: pull.state.toUpperCase(),
             lastEditedAt: pull.editedAt,
             reviewThreads: page(
               threads.map(({ authors, id, isResolved }) => ({
@@ -290,20 +320,21 @@ export const fakeReviewedPullRequest = (
   };
 
   /** The files it adds, or what one of them holds. */
-  const answerFiles = (path: string): Response => {
+  const answerFiles = ({ pathname: path, searchParams }: URL): Response => {
     if (path === `${PULL}/files`) {
       return Response.json(
-        Object.keys(pull.files).map((filename) => ({
+        Object.entries(pull.files).map(([filename, content]) => ({
           filename,
+          additions: content.split("\n").length,
+          deletions: 0,
           status: "added",
         }))
       );
     }
 
-    const content =
-      pull.files[
-        decodeURIComponent(path).replace(`${REPOSITORY}/contents/`, "")
-      ];
+    const content = (searchParams.has("ref") ? pull.files : defaultBranch)[
+      decodeURIComponent(path).replace(`${REPOSITORY}/contents/`, "")
+    ];
 
     return content === undefined
       ? refuse(404)
@@ -314,6 +345,76 @@ export const fakeReviewedPullRequest = (
           type: "file",
         });
   };
+
+  /** Lists, posts, or updates the comments of the pull request. */
+  const answerComments = (
+    method: string,
+    path: string,
+    sent: z.infer<typeof request>
+  ): Response => {
+    if (method === "GET") {
+      return Response.json(posted);
+    }
+
+    if (method === "POST") {
+      const comment = {
+        body: sent.body ?? "",
+        created_at: "2026-12-23T06:20:00Z",
+        id: 200 + posted.length,
+        user: { login: BOT },
+      };
+
+      posted.push(comment);
+
+      return Response.json(comment, { status: 201 });
+    }
+
+    const comment = posted.find(({ id }) => path.endsWith(`/${id}`));
+
+    if (comment === undefined) {
+      return refuse(404);
+    }
+
+    comment.body = sent.body ?? "";
+
+    return Response.json(comment);
+  };
+
+  /** The pull request as the REST API returns it. */
+  const describePull = () => ({
+    body: pull.body,
+    changed_files: Object.keys(pull.files).length,
+    commits: pull.messages.length + pull.unlisted,
+    base: {
+      ref: "main",
+      repo: {
+        full_name: "publira/agents",
+        owner: { login: "publira", type: "Organization" },
+      },
+      sha: "base",
+    },
+    draft: pull.draft,
+    head: {
+      ref: "feat/x",
+      repo: pull.repository
+        ? {
+            full_name: "publira/agents",
+            name: "agents",
+            owner: { login: "publira" },
+          }
+        : null,
+      sha: pull.sha,
+    },
+    labels: pull.labels.map((name) => ({ name })),
+    locked: false,
+    mergeable: true,
+    state: pull.state,
+    title: pull.title,
+    user: {
+      login: pull.author,
+      type: pull.author.endsWith("[bot]") ? "Bot" : "User",
+    },
+  });
 
   const answer = (
     method: string,
@@ -342,23 +443,7 @@ export const fakeReviewedPullRequest = (
       }
 
       case `GET ${PULL}`: {
-        return Response.json({
-          body: pull.body,
-          changed_files: Object.keys(pull.files).length,
-          commits: pull.messages.length + pull.unlisted,
-          draft: pull.draft,
-          head: {
-            ref: "feat/x",
-            repo: pull.repository
-              ? { name: "agents", owner: { login: "publira" } }
-              : null,
-            sha: pull.sha,
-          },
-          labels: [],
-          state: pull.state,
-          title: pull.title,
-          user: { login: pull.author },
-        });
+        return Response.json(describePull());
       }
 
       case `PATCH ${PULL}`: {
@@ -383,6 +468,11 @@ export const fakeReviewedPullRequest = (
           { actor: { login: "ykzts" }, event: "labeled" },
           ...events,
         ]);
+      }
+
+      // The label of a small change.
+      case `GET ${REPOSITORY}/labels/size%2Fxs`: {
+        return Response.json({ archived_at: null });
       }
 
       case `POST ${REACTIONS}`: {
@@ -432,8 +522,8 @@ export const fakeReviewedPullRequest = (
     const response =
       answerRepository(url.pathname) ??
       (readsFiles
-        ? answerFiles(url.pathname)
-        : answer(
+        ? answerFiles(url)
+        : (COMMENTS.test(url.pathname) ? answerComments : answer)(
             method,
             url.pathname,
             request.parse(
@@ -466,6 +556,7 @@ export const fakeReviewedPullRequest = (
     access,
     after,
     comments,
+    defaultBranch,
     dismissing,
     dismissals,
     events,
@@ -473,6 +564,7 @@ export const fakeReviewedPullRequest = (
     minimizing,
     octokit,
     permissions,
+    posted,
     pull,
     reacting,
     reactions,

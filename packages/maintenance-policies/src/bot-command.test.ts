@@ -65,6 +65,14 @@ describe(isBotCommand, () => {
     expect(isBotCommand(approve, "trim-after-trailers", BOT)).toBeFalsy();
   });
 
+  it("tells the request for the status from the other commands", () => {
+    const comment = formatBotCommand("status", BOT);
+
+    expect(isBotCommand(comment, "status", BOT)).toBeTruthy();
+    expect(isBotCommand(comment, "approve", BOT)).toBeFalsy();
+    expect(isBotCommand(`${comment}?`, "status", BOT)).toBeFalsy();
+  });
+
   it.each([
     "@chachamaru-bot trim-after-trailers\n---\nA heading above.",
     "@chachamaru-bot trim-after-trailers\n\nLooks good.",

@@ -21,6 +21,7 @@ describe(createWebhookStepHandlers, () => {
       ["release-age-exemptions", ["issue_comment"]],
       ["releases", ["release"]],
       ["review-size-labels", ["pull_request"]],
+      ["status-commands", ["issue_comment"]],
       ["trim-commands", ["issue_comment"]],
     ]);
   });

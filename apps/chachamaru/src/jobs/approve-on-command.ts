@@ -21,12 +21,18 @@ import type { AgentAssistedPullRequest } from "./read-agent-assisted-pull-reques
 import { receiveCommand } from "./receive-command.ts";
 import type { AcknowledgeCommand, CommandComment } from "./receive-command.ts";
 
+const MARKER_START = "<!-- chachamaru:approval-command comment=";
+
 /**
  * What the bot's approval on a command starts with, which tells it from the
  * bot's other reviews and from its approvals on other commands.
  */
 export const approvalCommandMarker = (commentId: number): string =>
-  `<!-- chachamaru:approval-command comment=${commentId} -->`;
+  `${MARKER_START}${commentId} -->`;
+
+/** Whether a review of the bot is its approval on a command. */
+export const isCommandApproval = ({ body }: { body: string }): boolean =>
+  body.startsWith(MARKER_START);
 
 export type ApproveOnCommandResult =
   | { status: "skipped"; headSha?: string; reason: string }

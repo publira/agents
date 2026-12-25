@@ -1,5 +1,5 @@
 /** What a maintainer can tell the bot to do in a comment on a pull request. */
-export type BotCommand = "approve" | "trim-after-trailers";
+export type BotCommand = "approve" | "status" | "trim-after-trailers";
 
 // Four spaces or a tab make a line a code block, which shows a command
 // rather than gives one.
