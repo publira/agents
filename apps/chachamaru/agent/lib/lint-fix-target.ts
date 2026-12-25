@@ -1,9 +1,8 @@
 import { isChannel } from "eve/channels";
 import type { InstrumentationChannel } from "eve/channels";
 
+import githubWebhooks from "#agent/channels/github-webhooks.ts";
 import type { LintFixSessionTarget } from "#jobs/lint-fix-session.ts";
-
-import githubWebhooks from "../channels/github-webhooks.ts";
 
 /**
  * What the lint fix of a session works on; `undefined` for any other

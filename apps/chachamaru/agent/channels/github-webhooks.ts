@@ -1,12 +1,11 @@
 import { defineChannel, POST } from "eve/channels";
 
+import { startLintFixSession } from "#agent/lib/start-lint-fix.ts";
+import type { GitHubSessionState } from "#agent/lib/start-lint-fix.ts";
 import type { LintFixSessionTarget } from "#jobs/lint-fix-session.ts";
 import { getGitHubApp, readGitHubAppConfig } from "#runtime/github-app.ts";
 import { createWebhookHandlers } from "#webhooks/handlers.ts";
 import { receiveWebhook } from "#webhooks/receive-webhook.ts";
-
-import { startLintFixSession } from "../lib/start-lint-fix.ts";
-import type { GitHubSessionState } from "../lib/start-lint-fix.ts";
 
 const NO_SESSION_STATE: GitHubSessionState = { lintFix: null };
 

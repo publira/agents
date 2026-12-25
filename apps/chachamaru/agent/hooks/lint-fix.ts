@@ -1,6 +1,9 @@
 import { defineHook } from "eve/hooks";
 import type { HookContext } from "eve/hooks";
 
+import { lintFixState } from "#agent/lib/lint-fix-state.ts";
+import { lintFixTargetOf } from "#agent/lib/lint-fix-target.ts";
+import { environment } from "#agent/sandbox.ts";
 import {
   countSteps,
   describeFailedCall,
@@ -15,10 +18,6 @@ import { getGitHubApp } from "#runtime/github-app.ts";
 import { log, withFields } from "#runtime/log.ts";
 import { readSettings } from "#runtime/settings.ts";
 import { createSessionSandbox } from "#sandbox/session.ts";
-
-import { lintFixState } from "../lib/lint-fix-state.ts";
-import { lintFixTargetOf } from "../lib/lint-fix-target.ts";
-import { environment } from "../sandbox.ts";
 
 // How long the model may keep starting steps, its tool calls included; the
 // step under way when this runs out is the last. A file the model fixes is

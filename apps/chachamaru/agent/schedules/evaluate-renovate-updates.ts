@@ -1,5 +1,7 @@
 import { defineSchedule } from "eve/schedules";
 
+import githubWebhooks from "#agent/channels/github-webhooks.ts";
+import { LINT_FIX_AUTH, LINT_FIX_MESSAGE } from "#agent/lib/start-lint-fix.ts";
 import { evaluateRenovateUpdatesEverywhere } from "#jobs/evaluate-renovate-update.ts";
 import { functionDeadline } from "#runtime/function-deadline.ts";
 import { getGitHubApp } from "#runtime/github-app.ts";
@@ -9,9 +11,6 @@ import {
   createVercelSandboxRunner,
   limitSandboxesToDeadline,
 } from "#sandbox/runner.ts";
-
-import githubWebhooks from "../channels/github-webhooks.ts";
-import { LINT_FIX_AUTH, LINT_FIX_MESSAGE } from "../lib/start-lint-fix.ts";
 
 // Evaluates every open Renovate pull request in the repositories the App is
 // installed on: syncs their Dev Container lock files, regenerates their

@@ -1,8 +1,7 @@
 import { defineDynamic, defineInstructions } from "eve/instructions";
 
+import { lintFixTargetOf } from "#agent/lib/lint-fix-target.ts";
 import { LINT_FINDINGS_INSTRUCTIONS } from "#ai/lint-findings.ts";
-
-import { lintFixTargetOf } from "../lib/lint-fix-target.ts";
 
 const instructions = defineInstructions({
   content: LINT_FINDINGS_INSTRUCTIONS,
