@@ -1,9 +1,8 @@
 import { defineHook } from "eve/hooks";
-import type { HookContext } from "eve/hooks";
 
 import { lintFixState } from "#agent/lib/lint-fix/state.ts";
-import { lintFixTargetOf } from "#agent/lib/lint-fix/target.ts";
-import { environment } from "#agent/sandbox.ts";
+import { sessionOptions } from "#agent/lib/session-options.ts";
+import { lintFixTargetOf } from "#agent/lib/session-target.ts";
 import {
   countSteps,
   describeFailedCall,
@@ -14,10 +13,7 @@ import {
   finishLintFixAndLog,
   prepareLintFixAndLog,
 } from "#jobs/lint-fix-session.ts";
-import { getGitHubApp } from "#runtime/github-app.ts";
-import { log, withFields } from "#runtime/log.ts";
-import { readSettings } from "#runtime/settings.ts";
-import { createSessionSandbox } from "#sandbox/session.ts";
+import { log } from "#runtime/log.ts";
 
 // How long the model may keep starting steps, its tool calls included; the
 // step under way when this runs out is the last. A file the model fixes is
@@ -37,18 +33,6 @@ const exceededLimit = (
   }
 
   return elapsedMs >= MODEL_WORK_MS ? "time" : undefined;
-};
-
-const sessionOptions = (ctx: HookContext) => {
-  const sessionLog = withFields(log, { session: ctx.session.id });
-
-  return {
-    app: getGitHubApp(),
-    dryRun: readSettings(sessionLog).dryRun,
-    log: sessionLog,
-    openSandbox: async () =>
-      createSessionSandbox(await ctx.getSandbox(environment)),
-  };
 };
 
 /**

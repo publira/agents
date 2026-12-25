@@ -1,5 +1,3 @@
-import type { StartLintFix } from "#jobs/lint-fix-session.ts";
-
 import { createAgentAssistedPullRequestHandlers } from "./agent-assisted-pull-requests.ts";
 import { createApprovalCommandHandlers } from "./approval-commands.ts";
 import { createCodexReviewHandlers } from "./codex-reviews.ts";
@@ -10,19 +8,21 @@ import type { WebhookHandlers } from "./receive-webhook.ts";
 import { createReleaseAgeExemptionHandlers } from "./release-age-exemptions.ts";
 import { createReleaseHandlers } from "./releases.ts";
 import { createRenovateUpdateHandlers } from "./renovate-updates.ts";
+import type { RenovateUpdateHandlerOptions } from "./renovate-updates.ts";
 import { createReviewSizeLabelHandlers } from "./review-size-labels.ts";
 import { createTrimCommandHandlers } from "./trim-commands.ts";
 
 /**
  * The handlers the bot runs, by event name. Subscribe the GitHub App to an
  * event only once it has a handler here; the others are acknowledged and
- * dropped.
+ * dropped. The jobs that need a sandbox run in the `sessions` they start.
  */
-export const createWebhookHandlers = ({
-  startLintFix,
-}: {
-  startLintFix: StartLintFix;
-}): WebhookHandlers =>
+export const createWebhookHandlers = (
+  sessions: Pick<
+    RenovateUpdateHandlerOptions,
+    "isRegenerating" | "startLintFix" | "startRegeneration"
+  >
+): WebhookHandlers =>
   combineWebhookHandlers(
     createAgentAssistedPullRequestHandlers(),
     createApprovalCommandHandlers(),
@@ -31,7 +31,7 @@ export const createWebhookHandlers = ({
     createParentIssueHandlers(),
     createReleaseAgeExemptionHandlers(),
     createReleaseHandlers(),
-    createRenovateUpdateHandlers({ startLintFix }),
+    createRenovateUpdateHandlers(sessions),
     createReviewSizeLabelHandlers(),
     createTrimCommandHandlers()
   );

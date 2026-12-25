@@ -47,8 +47,7 @@ import {
   stageChanges,
   tail,
 } from "#sandbox/git.ts";
-import type { SandboxCommandResult } from "#sandbox/runner.ts";
-import type { SessionSandbox } from "#sandbox/session.ts";
+import type { SandboxCommandResult, SessionSandbox } from "#sandbox/session.ts";
 
 const FETCH_TIMEOUT_MS = 60_000;
 const INSTALL_TIMEOUT_MS = 120_000;

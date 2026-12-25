@@ -60,7 +60,7 @@ const setup = ({
   };
 
   return {
-    context: { app, deadline: 0, log: vi.fn<Log>() },
+    context: { app, log: vi.fn<Log>() },
     handlers: createAgentAssistedPullRequestHandlers({
       approve,
       label,

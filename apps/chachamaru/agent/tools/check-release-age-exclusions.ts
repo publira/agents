@@ -2,7 +2,7 @@ import { createGitHubClient, parseRepositoryName } from "@publira/github";
 import { defineDynamic, defineTool } from "eve/tools";
 import { z } from "zod";
 
-import { lintFixTargetOf } from "#agent/lib/lint-fix/target.ts";
+import { lintFixTargetOf } from "#agent/lib/session-target.ts";
 import { checkReleaseAgeExclusions } from "#jobs/check-release-age-exclusions.ts";
 import { getGitHubApp } from "#runtime/github-app.ts";
 

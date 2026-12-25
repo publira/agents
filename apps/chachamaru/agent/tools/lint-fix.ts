@@ -4,7 +4,7 @@ import eveEditFile from "eve/tools/edit_file";
 import eveReadFile from "eve/tools/read_file";
 import eveWriteFile from "eve/tools/write_file";
 
-import { lintFixTargetOf } from "#agent/lib/lint-fix/target.ts";
+import { lintFixTargetOf } from "#agent/lib/session-target.ts";
 
 const COMMAND_TIMEOUT_SECONDS = 60;
 

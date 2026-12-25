@@ -341,6 +341,44 @@ describe(autoMergeRenovateUpdate, () => {
     ]);
   });
 
+  it.each([
+    [
+      "takes back one for an earlier head",
+      "2026-10-04T05:00:00Z",
+      ["disablePullRequestAutoMerge"],
+      {
+        status: "declined",
+        withdrew: "it was decided for an earlier head than 4658aaa",
+      },
+    ],
+    [
+      "keeps one for this head",
+      "2026-10-04T06:00:01Z",
+      [],
+      { status: "pending" },
+    ],
+  ])(
+    "decides nothing new when it only withdraws, and %s",
+    async (_, enabledAt, mutations, expected) => {
+      const github = fakeGitHub({ pullRequest: ownAutoMerge(enabledAt) });
+
+      const result = await run(github, { withdrawOnly: true });
+
+      expect(result).toMatchObject(expected);
+      expect(github.mutations.map(({ name }) => name)).toStrictEqual(mutations);
+    }
+  );
+
+  it("decides nothing on a head pushed since it was asked", async () => {
+    const github = fakeGitHub({});
+
+    await expect(run(github, { headSha: EARLIER_HEAD })).resolves.toMatchObject(
+      { headSha: HEAD, status: "declined" }
+    );
+    expect(github.mutations).toStrictEqual([]);
+    expect(github.writes).toStrictEqual([]);
+  });
+
   it("does not merge on an approval a maintainer asked for with a command", async () => {
     const github = fakeGitHub({
       reviews: [ownApproval({ body: approvalCommandMarker(50) })],

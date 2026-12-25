@@ -21,8 +21,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
 import type { LintFindingsModelOutcome } from "#ai/lint-findings.ts";
-import type { SandboxCommand } from "#sandbox/runner.ts";
-import type { SessionSandbox } from "#sandbox/session.ts";
+import type { SandboxCommand, SessionSandbox } from "#sandbox/session.ts";
 
 import {
   finishLintFix,

@@ -72,13 +72,12 @@ export const DEFAULT_REGENERATION_TIMEOUT_SECONDS = 120;
 
 /**
  * How long, in seconds, the setup commands and the command may run
- * together. The sandbox they run in gives the Git commands around them 210
- * seconds more, 120 to fetch and check out the head and 90 to read the
- * output back, so it lives at most 690 seconds and leaves 110 of the 800 the
- * project allows the Vercel Function that the webhook handler and the
- * hourly sweep run in to the requests to GitHub around it, the commit
- * included. The sweep regenerates several pull
- * requests at once, so each regeneration has to fit on its own.
+ * together. The Git commands around them get 210 seconds more, 120 to fetch
+ * and check out the head and 90 to read the output back, so a regeneration
+ * takes at most 690 seconds. That leaves 110 of the 800 the project allows
+ * the Vercel Function that runs the regeneration's session to opening the
+ * sandbox and the requests to GitHub, the commit included. The targets run
+ * at the same time, so each has to fit on its own.
  */
 export const MAX_REGENERATION_SECONDS = 480;
 
@@ -216,7 +215,7 @@ const regenerationTargets = z
       })
       .meta({ minProperties: 1 })
       .describe(
-        "The regenerations, by name: lowercase letters and digits, joined by single hyphens. A pull request runs each one whose `triggers` it changes, in a sandbox of its own, and nothing else. No two may declare `paths` that can match the same file, and no target's `triggers` may match another's `paths`: a generator that feeds another runs in the same target's `command`."
+        "The regenerations, by name: lowercase letters and digits, joined by single hyphens. A pull request runs each one whose `triggers` it changes, in a checkout and a home directory of its own, and nothing else. No two may declare `paths` that can match the same file, and no target's `triggers` may match another's `paths`: a generator that feeds another runs in the same target's `command`."
       ),
   })
   .superRefine(({ targets }, context) => {

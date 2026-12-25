@@ -50,7 +50,7 @@ const deliver = async (body: string) => {
         repository: { name: "agents", owner: { login: "publira" } },
       },
     },
-    { deadline: 0, app, log }
+    { app, log }
   );
 
   return { log, trim };

@@ -27,7 +27,10 @@ import {
   stageChanges,
   tail,
 } from "#sandbox/git.ts";
-import type { Sandbox, SandboxRunner } from "#sandbox/runner.ts";
+import type { SessionSandbox } from "#sandbox/session.ts";
+
+import { connect } from "./session-options.ts";
+import type { SessionOptions } from "./session-options.ts";
 
 // renovate: datasource=npm depName=skills
 export const SKILLS_VERSION = "1.12.2";
@@ -36,9 +39,6 @@ export const SKILLS_VERSION = "1.12.2";
 export const SKILLS_UPDATE_BRANCH = "chachamaru/update-agent-skills";
 
 const TITLE = "chore(skills): update agent skills";
-
-// Where the sandbox clones the repository.
-const WORKTREE = "/tmp/repository";
 
 /**
  * The directory npm takes for its project instead of the repository, in the
@@ -60,22 +60,33 @@ const UPDATE_ARGS = [
   "-y",
 ] as const;
 
-/**
- * How long the sandbox may live, within the 800 seconds the project allows
- * the Vercel Function that the schedule runs in, which updates every
- * repository at once. A clone and an update of publira/publira took 30
- * seconds.
- */
-const SANDBOX_TIMEOUT_MS = 240_000;
-
 const CLONE_TIMEOUT_MS = 60_000;
 const UPDATE_TIMEOUT_MS = 120_000;
 
-export interface UpdateAgentSkillsOptions {
-  octokit: Octokit;
+/** What an update of agent skills runs on, as JSON, which a session keeps. */
+export interface SkillsUpdateTarget {
   owner: string;
   repo: string;
-  sandbox: SandboxRunner;
+  /** The default branch. */
+  branch: string;
+  /** Whether the repository is private, so the clone needs a token. */
+  private: boolean;
+}
+
+/** What a session of the skills update works on, as JSON. */
+export interface SkillsUpdateSessionTarget extends SkillsUpdateTarget {
+  /** The App's installation the repository belongs to. */
+  installationId: number;
+}
+
+/** Starts the session that updates a repository's skills; returns its ID. */
+export type StartSkillsUpdate = (
+  target: SkillsUpdateSessionTarget
+) => Promise<string>;
+
+/** How a skills update reaches GitHub. */
+export interface UpdateAgentSkillsOptions {
+  octokit: Octokit;
   /**
    * Creates a token that can only read the repository, which the sandbox
    * clones a private repository with. A public one is cloned anonymously.
@@ -96,7 +107,6 @@ interface SkillsUpdatePlan {
 }
 
 export type UpdateAgentSkillsResult =
-  | { status: "no-lock-file" }
   | {
       /** The sandbox could not clone the repository or update its skills. */
       status: "failed";
@@ -113,13 +123,6 @@ export type UpdateAgentSkillsResult =
       committed: boolean;
       pullRequest: { number: number; url: string; created: boolean };
     } & SkillsUpdatePlan);
-
-interface SandboxUpdateRequest {
-  owner: string;
-  repo: string;
-  branch: string;
-  readToken: string | undefined;
-}
 
 type SandboxUpdateResult =
   | Extract<UpdateAgentSkillsResult, { status: "failed" }>
@@ -139,9 +142,12 @@ type SandboxUpdateResult =
  * clone, which does not store it where the update could read it.
  */
 const updateInSandbox = async (
-  sandbox: Sandbox,
-  { owner, repo, branch, readToken }: SandboxUpdateRequest
+  sandbox: SessionSandbox,
+  { owner, repo, branch }: SkillsUpdateTarget,
+  readToken: string | undefined
 ): Promise<SandboxUpdateResult> => {
+  const worktree = `${sandbox.worktree}/repository`;
+
   const clone = await sandbox.run({
     args: [
       ...readTokenOptions(readToken),
@@ -150,7 +156,7 @@ const updateInSandbox = async (
       "--single-branch",
       `--branch=${branch}`,
       `https://github.com/${owner}/${repo}.git`,
-      WORKTREE,
+      worktree,
     ],
     cmd: "git",
     // Fail rather than wait for a password.
@@ -167,13 +173,13 @@ const updateInSandbox = async (
     };
   }
 
-  const head = await git(sandbox, WORKTREE, "rev-parse", "HEAD");
+  const head = await git(sandbox, worktree, "rev-parse", "HEAD");
   const baseSha = head.trim();
 
   const update = await sandbox.run({
     args: UPDATE_ARGS,
     cmd: "npx",
-    cwd: WORKTREE,
+    cwd: worktree,
     env: { CI: "true", NO_COLOR: "1" },
     timeoutMs: UPDATE_TIMEOUT_MS,
   });
@@ -187,10 +193,10 @@ const updateInSandbox = async (
     };
   }
 
-  const changes = await stageChanges(sandbox, WORKTREE);
+  const changes = await stageChanges(sandbox, worktree);
 
   const files = parseStagedFiles(
-    await git(sandbox, WORKTREE, "ls-files", "--stage", "-z")
+    await git(sandbox, worktree, "ls-files", "--stage", "-z")
   );
 
   const wanted = [
@@ -207,7 +213,7 @@ const updateInSandbox = async (
     ),
   ];
 
-  const blobs = await readBlobs(sandbox, WORKTREE, wanted);
+  const blobs = await readBlobs(sandbox, worktree, wanted);
 
   return { baseSha, blobs, changes, files, status: "updated" };
 };
@@ -273,23 +279,13 @@ const holdsUpdate = (
   );
 
 /**
- * Runs `npx skills update` on the default branch of a repository that has a
- * `skills-lock.json`, in a sandbox, since the update runs code and writes
- * files that come from the skills' sources. It commits the changes under the
- * skill paths to {@link SKILLS_UPDATE_BRANCH} and opens a pull request,
- * which a maintainer reviews: the bot does not approve it.
- *
- * Running it again changes nothing while the open pull request holds the
- * same skill files, even once the default branch moved on.
+ * Decides whether a repository's skills can be updated: its default branch
+ * has a `skills-lock.json`. Returns `undefined` when it has none.
  */
-export const updateAgentSkills = async ({
-  octokit,
-  owner,
-  repo,
-  sandbox,
-  createReadToken,
-  dryRun = false,
-}: UpdateAgentSkillsOptions): Promise<UpdateAgentSkillsResult> => {
+export const planSkillsUpdate = async (
+  octokit: Octokit,
+  { owner, repo }: { owner: string; repo: string }
+): Promise<SkillsUpdateTarget | undefined> => {
   const { data: repository } = await octokit.rest.repos.get({ owner, repo });
   const branch = repository.default_branch;
 
@@ -300,16 +296,29 @@ export const updateAgentSkills = async ({
     repo,
   });
 
-  if (lockFile === undefined) {
-    return { status: "no-lock-file" };
-  }
+  return lockFile === undefined
+    ? undefined
+    : { private: repository.private, branch, owner, repo };
+};
 
-  const readToken = repository.private ? await createReadToken() : undefined;
-
-  const update = await sandbox(
-    (session) => updateInSandbox(session, { branch, owner, readToken, repo }),
-    { timeoutMs: SANDBOX_TIMEOUT_MS }
-  );
+/**
+ * Runs `npx skills update` on the default branch of a planned repository, in
+ * a sandbox, since the update runs code and writes files that come from the
+ * skills' sources. It commits the changes under the skill paths to
+ * {@link SKILLS_UPDATE_BRANCH} and opens a pull request, which a maintainer
+ * reviews: the bot does not approve it.
+ *
+ * Running it again changes nothing while the open pull request holds the
+ * same skill files, even once the default branch moved on.
+ */
+export const updateAgentSkills = async (
+  sandbox: SessionSandbox,
+  target: SkillsUpdateTarget,
+  { octokit, createReadToken, dryRun = false }: UpdateAgentSkillsOptions
+): Promise<UpdateAgentSkillsResult> => {
+  const { owner, repo, branch } = target;
+  const readToken = target.private ? await createReadToken() : undefined;
+  const update = await updateInSandbox(sandbox, target, readToken);
 
   if (update.status === "failed") {
     return update;
@@ -442,66 +451,127 @@ export const summarizeSkillsUpdateResult = (
   step: result.status === "failed" ? result.step : undefined,
 });
 
-export interface UpdateAgentSkillsEverywhereOptions {
-  app: GitHubApp;
-  sandbox: SandboxRunner;
-  log: Log;
-  /** Runs each update without pushing a branch or opening a pull request. */
-  dryRun?: boolean;
+const jobLog = (
+  log: Log,
+  {
+    installationId,
+    owner,
+    repo,
+  }: { installationId: number; owner: string; repo: string },
+  dryRun: boolean
+) =>
+  withFields(log, {
+    installation: installationId,
+    job: "update-agent-skills",
+    modelInvoked: false,
+    dryRun,
+    owner,
+    repo,
+  });
+
+export interface SkillsUpdateSessionOptions extends SessionOptions {
   /** Replaced in tests. */
-  job?: typeof updateAgentSkills;
+  update?: typeof updateAgentSkills;
 }
 
 /**
- * Runs {@link updateAgentSkills} on every unarchived repository the App is
- * installed on. A repository that fails is logged, and the others still run.
+ * What the session of a skills update does: runs {@link updateAgentSkills}
+ * and logs the outcome or the failure. It does not throw.
  */
-export const updateAgentSkillsEverywhere = async ({
+export const updateAgentSkillsAndLog = async (
+  target: SkillsUpdateSessionTarget,
+  {
+    app,
+    openSandbox,
+    dryRun,
+    log,
+    update = updateAgentSkills,
+  }: SkillsUpdateSessionOptions
+): Promise<void> => {
+  const updateLog = jobLog(log, target, dryRun);
+
+  try {
+    const { app: connected, octokit } = await connect(app, target);
+
+    const result = await update(await openSandbox(), target, {
+      createReadToken: () => createRepositoryReadToken(connected, target),
+      dryRun,
+      octokit,
+    });
+
+    if (result.status === "failed") {
+      updateLog(
+        "warn",
+        "Agent skills update failed in the sandbox; the repository is left as it is",
+        summarizeSkillsUpdateResult(result)
+      );
+    } else {
+      updateLog(
+        "info",
+        "Agent skills checked",
+        summarizeSkillsUpdateResult(result)
+      );
+    }
+  } catch (error) {
+    updateLog(
+      "error",
+      "Agent skills update failed",
+      loggableFailure.safeParse(error).data
+    );
+  }
+};
+
+export interface StartSkillsUpdatesOptions {
+  app: GitHubApp;
+  log: Log;
+  dryRun: boolean;
+  /** Starts the session that updates a repository's skills. */
+  start: StartSkillsUpdate;
+  /** Replaced in tests. */
+  plan?: typeof planSkillsUpdate;
+}
+
+/**
+ * Starts the skills update of every unarchived repository the App is
+ * installed on that has a `skills-lock.json`, in a session each. A
+ * repository that fails is logged, and the others still start.
+ */
+export const startSkillsUpdatesEverywhere = async ({
   app,
-  sandbox,
   log,
-  dryRun = false,
-  job = updateAgentSkills,
-}: UpdateAgentSkillsEverywhereOptions): Promise<void> => {
+  dryRun,
+  start,
+  plan = planSkillsUpdate,
+}: StartSkillsUpdatesOptions): Promise<void> => {
   const repositories = await listAppRepositories(app);
 
   await Promise.all(
     repositories
       .filter(({ archived }) => !archived)
       .map(async ({ installationId, owner, repo }) => {
-        const repositoryLog = withFields(log, {
-          installation: installationId,
-          job: "update-agent-skills",
-          modelInvoked: false,
-          dryRun,
-          owner,
-          repo,
-        });
+        const repositoryLog = jobLog(
+          log,
+          { installationId, owner, repo },
+          dryRun
+        );
 
         try {
-          const result = await job({
-            createReadToken: () =>
-              createRepositoryReadToken(app, { installationId, repo }),
-            octokit: await app.getInstallationOctokit(installationId),
-            dryRun,
-            owner,
-            repo,
-            sandbox,
-          });
+          const target = await plan(
+            await app.getInstallationOctokit(installationId),
+            { owner, repo }
+          );
 
-          if (result.status === "failed") {
-            repositoryLog(
-              "warn",
-              "Agent skills update failed in the sandbox; the repository is left as it is",
-              summarizeSkillsUpdateResult(result)
-            );
-          } else {
-            repositoryLog(
-              "info",
-              "Agent skills checked",
-              summarizeSkillsUpdateResult(result)
-            );
+          if (target === undefined) {
+            repositoryLog("info", "Agent skills checked", {
+              status: "no-lock-file",
+            });
+
+            return;
           }
+
+          repositoryLog("info", "Agent skills update started", {
+            session: await start({ ...target, installationId }),
+          });
         } catch (error) {
           repositoryLog(
             "error",

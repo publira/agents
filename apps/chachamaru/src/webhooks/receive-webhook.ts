@@ -5,7 +5,6 @@ import {
 import type { GitHubApp, WebhookDelivery } from "@publira/github";
 import { z } from "zod";
 
-import { functionDeadline } from "#runtime/function-deadline.ts";
 import {
   log as defaultLog,
   loggableFailure,
@@ -23,11 +22,6 @@ export type WebhookHandler = (
   delivery: WebhookDelivery,
   context: {
     app: GitHubApp;
-    /**
-     * When the Vercel Function receiving the delivery is stopped, in
-     * milliseconds since the epoch; see `functionDeadline`.
-     */
-    deadline: number;
     log: Log;
   }
 ) => Promise<void>;
@@ -113,9 +107,6 @@ export const receiveWebhook = async (
     log = defaultLog,
   }: ReceiveWebhookOptions
 ): Promise<Response> => {
-  // The function started with the request, as far as the bot can tell.
-  const deadline = functionDeadline();
-
   if (app === undefined || webhookSecret === undefined) {
     log("error", "Webhook received, but the GitHub App is not configured");
 
@@ -164,7 +155,6 @@ export const receiveWebhook = async (
       // The handler's lines name the delivery they come from.
       await handler(delivery, {
         app,
-        deadline,
         log: withFields(log, { delivery: delivery.id, event: delivery.name }),
       });
       log("info", "Webhook handled", fields);

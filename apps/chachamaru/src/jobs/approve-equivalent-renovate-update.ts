@@ -131,6 +131,8 @@ export interface ApproveEquivalentRenovateUpdateOptions {
   pullNumber: number;
   /** The login the review is submitted under. */
   reviewer: string;
+  /** The only head to approve; any, when unset. */
+  headSha?: string;
   /** Evaluates the pull request without submitting a review. */
   dryRun?: boolean;
   /** Shares the scan for precedents with the other evaluations of a run. */
@@ -886,6 +888,7 @@ export const approveEquivalentRenovateUpdate = async ({
   repo,
   pullNumber,
   reviewer,
+  headSha: expectedHeadSha,
   dryRun = false,
   precedentScanCache,
 }: ApproveEquivalentRenovateUpdateOptions): Promise<ApproveEquivalentRenovateUpdateResult> => {
@@ -899,6 +902,16 @@ export const approveEquivalentRenovateUpdate = async ({
 
   const pullRequest = await readPullRequest();
   const headSha = pullRequest.head.sha;
+
+  if (expectedHeadSha !== undefined && expectedHeadSha !== headSha) {
+    return {
+      conditions: [
+        { condition: "head", ...checkHead(pullRequest, expectedHeadSha) },
+      ],
+      status: "skipped",
+      headSha,
+    };
+  }
 
   // Most deliveries for a pull request come after the bot approved it.
   if (!dryRun && isRenovate(pullRequest.user)) {

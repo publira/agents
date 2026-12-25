@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { FUNCTION_DURATION_MS } from "#runtime/function-deadline.ts";
 
-import { startLintFixSession } from "./start.ts";
+import { isRegenerating, startSession } from "./start-session.ts";
 
 const target = {
   askModel: true,
@@ -15,6 +15,8 @@ const target = {
   pullNumber: 31,
   repo: "agents",
 };
+
+const lintFix = { job: "lint-fix" as const, target };
 
 const KEY = "lint-fix:publira/agents#31@head";
 const SETTLED_AT = "2026-10-10T00:00:00.000Z";
@@ -66,7 +68,7 @@ const setup = (session?: ReturnType<typeof sessionWith>) => {
   return { channel: { from, resolveSession }, from, resolveSession, send };
 };
 
-describe(startLintFixSession, () => {
+describe(startSession, () => {
   beforeEach(() => {
     vi.useFakeTimers();
   });
@@ -78,7 +80,7 @@ describe(startLintFixSession, () => {
   it("starts a session of its own for the head", async () => {
     const { channel, from, resolveSession, send } = setup();
 
-    await expect(startLintFixSession(channel, target)).resolves.toMatchObject({
+    await expect(startSession(channel, lintFix)).resolves.toMatchObject({
       sessionId: "session-1",
     });
     expect(resolveSession).toHaveBeenCalledExactlyOnceWith(KEY);
@@ -87,8 +89,50 @@ describe(startLintFixSession, () => {
       "Fix the lint findings.",
       expect.objectContaining({
         idempotencyKey: KEY,
-        state: { lintFix: target },
+        state: { work: lintFix },
       })
+    );
+  });
+
+  it.each([
+    [
+      {
+        job: "regeneration" as const,
+        target: {
+          branch: "renovate/buf",
+          headSha: "head",
+          installationId: 1,
+          owner: "publira",
+          private: false,
+          pullNumber: 31,
+          repo: "agents",
+          targets: [],
+        },
+      },
+      "regeneration:publira/agents#31@head",
+    ],
+    [
+      {
+        job: "skills-update" as const,
+        target: {
+          branch: "main",
+          installationId: 1,
+          owner: "publira",
+          private: false,
+          repo: "agents",
+        },
+      },
+      "skills-update:publira/agents",
+    ],
+  ])("starts the $job at an address of its own", async (work, address) => {
+    const { channel, from, send } = setup();
+
+    await startSession(channel, work);
+
+    expect(from).toHaveBeenCalledExactlyOnceWith(address);
+    expect(send).toHaveBeenCalledExactlyOnceWith(
+      expect.any(String),
+      expect.objectContaining({ idempotencyKey: address, state: { work } })
     );
   });
 
@@ -97,7 +141,7 @@ describe(startLintFixSession, () => {
     const session = sessionWith({ settled: true });
     const { channel, send } = setup(session);
 
-    await startLintFixSession(channel, target);
+    await startSession(channel, lintFix);
 
     expect(session.end).toHaveBeenCalledOnce();
     expect(session.end).toHaveBeenCalledBefore(send);
@@ -111,10 +155,41 @@ describe(startLintFixSession, () => {
     const session = sessionWith({ settled });
     const { channel, send } = setup(session);
 
-    await startLintFixSession(channel, target);
+    await startSession(channel, lintFix);
 
     expect(session.end).not.toHaveBeenCalled();
     // eve drops the message, whose key the session has seen.
     expect(send).toHaveBeenCalledOnce();
+  });
+});
+
+describe(isRegenerating, () => {
+  const head = {
+    headSha: "head",
+    owner: "publira",
+    pullNumber: 31,
+    repo: "agents",
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it.each([
+    ["no session has the head", undefined, false],
+    ["its session runs", sessionWith({ settled: false }), true],
+    ["its session was left behind", sessionWith({ settled: true }), false],
+  ])("tells when %s", async (_, session, expected) => {
+    vi.setSystemTime(Date.parse(SETTLED_AT) + FUNCTION_DURATION_MS + 1);
+    const { resolveSession } = setup(session);
+
+    await expect(isRegenerating(resolveSession, head)).resolves.toBe(expected);
+    expect(resolveSession).toHaveBeenCalledExactlyOnceWith(
+      "regeneration:publira/agents#31@head"
+    );
   });
 });
