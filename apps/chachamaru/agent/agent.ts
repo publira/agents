@@ -1,16 +1,16 @@
 import { defineAgent } from "eve";
 
 import {
-  AGENT_MODEL,
-  AGENT_REASONING,
+  LINT_FINDINGS_MODEL,
+  LINT_FINDINGS_REASONING,
   MODEL_PROVIDER_OPTIONS,
 } from "#ai/models.ts";
 
 export default defineAgent({
-  // The agent only reads, through its own tools. Without eve's defaults it
-  // has no shell, file, web, or subagent tools, and needs no sandbox.
+  // The agent has the tools under `agent/tools/` only, each for the sessions
+  // of the channel it is for: no web or subagent tools.
   defaultTools: false,
-  model: AGENT_MODEL,
+  model: LINT_FINDINGS_MODEL,
   modelOptions: { providerOptions: MODEL_PROVIDER_OPTIONS },
-  reasoning: AGENT_REASONING,
+  reasoning: LINT_FINDINGS_REASONING,
 });

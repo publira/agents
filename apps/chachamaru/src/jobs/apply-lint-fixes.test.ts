@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -19,18 +20,20 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
-import { LintFindingsRunError } from "#ai/lint-findings-fixer.ts";
-import type { LintFindingsFixer } from "#ai/lint-findings-fixer.ts";
-import { limitSandboxesToDeadline } from "#sandbox/runner.ts";
-import type {
-  Sandbox,
-  SandboxCommand,
-  SandboxOptions,
-  SandboxRunner,
-} from "#sandbox/runner.ts";
+import type { LintFindingsModelOutcome } from "#ai/lint-findings.ts";
+import type { SandboxCommand } from "#sandbox/runner.ts";
+import type { SessionSandbox } from "#sandbox/session.ts";
 
-import { applyLintFixes, summarizeLintFixResult } from "./apply-lint-fixes.ts";
-import type { ApplyLintFixesResult } from "./apply-lint-fixes.ts";
+import {
+  finishLintFix,
+  planLintFix,
+  prepareLintFix,
+  summarizeLintFixResult,
+} from "./apply-lint-fixes.ts";
+import type {
+  ApplyLintFixesResult,
+  LintFixAttempt,
+} from "./apply-lint-fixes.ts";
 
 const BOT = "chachamaru-bot[bot]";
 
@@ -41,9 +44,6 @@ const graphqlRequest = z.object({
 
 const BRANCH = "renovate/oxc";
 const repository = "/repos/publira/comic-viewer";
-
-// Where the job checks the pull request out in its sandbox.
-const SANDBOX_WORKTREE = "/tmp/repository";
 
 const manifest = (packageManager: string) =>
   `${JSON.stringify(
@@ -213,11 +213,6 @@ interface LocalSandboxOptions {
   fetchExitCode?: number;
   /** Passed to every command, such as an exit code for a stand-in. */
   env?: Readonly<Record<string, string>>;
-  /**
-   * How long the sandbox has left when the task starts, instead of the
-   * whole life the job asks for.
-   */
-  timeLeftMs?: number;
 }
 
 /**
@@ -230,7 +225,6 @@ const localSandbox = ({
   origin,
   fetchExitCode = 0,
   env = {},
-  timeLeftMs,
 }: LocalSandboxOptions) => {
   const worktree = path.join(root, "sandbox", "repository");
   const home = path.join(root, "sandbox", "home");
@@ -249,12 +243,9 @@ const localSandbox = ({
 
   const commands: SandboxCommand[] = [];
 
-  const localize = (value: string) =>
-    value.replaceAll(SANDBOX_WORKTREE, worktree);
-
   let networkDenied = false;
 
-  const sandbox: Sandbox = {
+  const sandbox: SessionSandbox = {
     denyNetwork() {
       networkDenied = true;
 
@@ -262,7 +253,7 @@ const localSandbox = ({
     },
     run(command) {
       commands.push(command);
-      const args = (command.args ?? []).map(localize);
+      const args = command.args ?? [];
 
       if (
         command.cmd === "git" &&
@@ -282,7 +273,7 @@ const localSandbox = ({
           arg.startsWith("https://github.com/") ? `file://${origin}` : arg
         ),
         {
-          cwd: command.cwd === undefined ? undefined : localize(command.cwd),
+          cwd: command.cwd,
           encoding: "utf-8",
           env: {
             ...process.env,
@@ -301,21 +292,7 @@ const localSandbox = ({
         stdout: result.stdout,
       });
     },
-    stopsAt: 0,
-    writeFile(file, content) {
-      write("/", localize(file), content);
-
-      return Promise.resolve();
-    },
-  };
-
-  const requested: SandboxOptions[] = [];
-
-  const runner: SandboxRunner = (task, options) => {
-    requested.push(options);
-    sandbox.stopsAt = Date.now() + (timeLeftMs ?? options.timeoutMs);
-
-    return task(sandbox);
+    worktree,
   };
 
   return {
@@ -323,13 +300,8 @@ const localSandbox = ({
     calls: () =>
       readFileSync(path.join(home, "calls"), "utf-8").trim().split("\n"),
     networkDenied: () => networkDenied,
-    /** What each sandbox the job started asked for. */
-    requested: () => requested,
-    started: () => requested.length,
-    /** When the sandbox stops, as the job was told. */
-    stopsAt: () => sandbox.stopsAt,
+    sandbox,
     commands,
-    runner,
     worktree,
   };
 };
@@ -591,23 +563,59 @@ const location = {
   repo: "comic-viewer",
 };
 
-const run = (
+/** A model that works on the findings an attempt leaves it. */
+type FindingsModel = (
+  attempt: LintFixAttempt
+) => Promise<LintFindingsModelOutcome>;
+
+// Runs the lint fix as its session does. Without a model, the head counts as
+// one a model tried.
+const run = async (
   github: ReturnType<typeof fakeGitHub>,
-  sandbox: ReturnType<typeof localSandbox>,
-  options: {
+  { sandbox }: ReturnType<typeof localSandbox>,
+  {
+    dryRun = false,
+    createReadToken = location.createReadToken,
+    model,
+  }: {
     dryRun?: boolean;
     createReadToken?: () => Promise<string>;
-    fixer?: LintFindingsFixer;
+    model?: FindingsModel;
   } = {}
-) =>
-  applyLintFixes({
-    ...location,
-    ...options,
-    octokit: github.octokit,
-    sandbox: sandbox.runner,
-  });
+): Promise<ApplyLintFixesResult> => {
+  const { octokit } = github;
+  const planned = await planLintFix({ ...location, octokit });
 
-describe(applyLintFixes, () => {
+  if (planned.status === "settled") {
+    return planned.result;
+  }
+
+  const target = {
+    ...planned.target,
+    askModel: planned.target.askModel && model !== undefined,
+  };
+
+  const options = { botLogin: BOT, createReadToken, dryRun, octokit };
+  const prepared = await prepareLintFix(sandbox, target, options);
+
+  if (prepared.status === "settled" || model === undefined) {
+    return prepared.status === "settled"
+      ? prepared.result
+      : Promise.reject(new Error("No model was to be asked"));
+  }
+
+  // The session keeps a copy of the attempt while the model works.
+  const attempt = structuredClone(prepared.attempt);
+
+  return finishLintFix(
+    sandbox,
+    target,
+    { attempt, outcome: await model(attempt) },
+    options
+  );
+};
+
+describe(prepareLintFix, () => {
   let root: string;
   let fixture: Fixture;
 
@@ -703,17 +711,6 @@ describe(applyLintFixes, () => {
     expect(github.minimized()).toStrictEqual([1]);
   });
 
-  it("asks for a sandbox with the memory oxlint maps for its JS plugins", async () => {
-    const github = fakeGitHub({ fixture });
-    const sandbox = localSandbox({ origin: fixture.origin, root });
-
-    await run(github, sandbox, { dryRun: true });
-
-    expect(sandbox.requested()).toStrictEqual([
-      { timeoutMs: 690_000, vcpus: 4 },
-    ]);
-  });
-
   it("installs and runs ultracite with npm when the repository names it", async () => {
     commitToFixture(fixture, { "package.json": manifest("npm@12.2.0") });
     const github = fakeGitHub({ fixture });
@@ -794,16 +791,16 @@ describe(applyLintFixes, () => {
       });
 
       const sandbox = localSandbox({ origin: fixture.origin, root });
-      const fixer = vi.fn<LintFindingsFixer>();
+      const model = vi.fn<FindingsModel>();
 
-      await expect(run(github, sandbox, { fixer })).resolves.toStrictEqual({
+      await expect(run(github, sandbox, { model })).resolves.toStrictEqual({
         headSha: fixture.headSha,
         output: undefined,
         reason: "a check failed on the bot's own fix",
         status: "unfixed",
       } satisfies ApplyLintFixesResult);
-      expect(sandbox.started()).toBe(0);
-      expect(fixer).not.toHaveBeenCalled();
+      expect(sandbox.commands).toStrictEqual([]);
+      expect(model).not.toHaveBeenCalled();
     }
   );
 
@@ -912,27 +909,7 @@ describe(applyLintFixes, () => {
       status: "skipped",
       reason,
     });
-    expect(sandbox.started()).toBe(0);
-  });
-
-  it("leaves the head to a later run when its sandbox would outlive the function", async () => {
-    const github = fakeGitHub({ fixture });
-    const sandbox = localSandbox({ origin: fixture.origin, root });
-
-    await expect(
-      applyLintFixes({
-        ...location,
-        octokit: github.octokit,
-        sandbox: limitSandboxesToDeadline(sandbox.runner, 749_000, () => 0),
-      })
-    ).resolves.toStrictEqual({
-      headSha: fixture.headSha,
-      reason:
-        "749 seconds are left of the function, too few for a sandbox of 690 seconds and 60 more for the writes after it",
-      status: "skipped",
-    });
-    expect(sandbox.started()).toBe(0);
-    expect(github.writes).toStrictEqual([]);
+    expect(sandbox.commands).toStrictEqual([]);
   });
 
   it("starts on any failed check, whatever its name", async () => {
@@ -1016,9 +993,9 @@ describe(applyLintFixes, () => {
     async (_, env, ultraciteRuns) => {
       const github = fakeGitHub({ fixture });
       const sandbox = localSandbox({ origin: fixture.origin, env, root });
-      const fixer = vi.fn<LintFindingsFixer>();
+      const model = vi.fn<FindingsModel>();
 
-      const result = await run(github, sandbox, { fixer });
+      const result = await run(github, sandbox, { model });
 
       expect(result).toMatchObject({
         exitCode: 1,
@@ -1037,7 +1014,7 @@ describe(applyLintFixes, () => {
         result.status === "failed" ? result.output.length : 0
       ).toBeLessThan(2100);
 
-      expect(fixer).not.toHaveBeenCalled();
+      expect(model).not.toHaveBeenCalled();
       expect(github.writes).toStrictEqual([]);
       expect(
         sandbox.calls().filter((call) => call.includes("ultracite"))
@@ -1093,7 +1070,7 @@ describe(applyLintFixes, () => {
 
 const MODEL = "provider/model";
 
-// What the stand-in model did, as the fixer reports it.
+// What the stand-in model did, as the session tells it.
 const MODEL_RUN = {
   failedCalls: [],
   reply: "Fixed the findings.",
@@ -1114,23 +1091,25 @@ const modelWriting = (
 ) => {
   const networkDenied: boolean[] = [];
 
-  const fixer = vi.fn<LintFindingsFixer>(
-    async ({ sandbox: session, worktree }) => {
-      networkDenied.push(sandbox.networkDenied());
+  const model = vi.fn<FindingsModel>(() => {
+    networkDenied.push(sandbox.networkDenied());
 
-      for (const [name, content] of Object.entries(files)) {
-        // oxlint-disable-next-line no-await-in-loop -- one file at a time
-        await session.writeFile(path.posix.join(worktree, name), content);
-      }
-
-      return { model: MODEL, run: MODEL_RUN, stopped: false };
+    for (const [name, content] of Object.entries(files)) {
+      write(sandbox.worktree, name, content);
     }
-  );
 
-  return { fixer, networkDenied };
+    return Promise.resolve({
+      model: MODEL,
+      run: MODEL_RUN,
+      status: "finished",
+      stopped: false,
+    });
+  });
+
+  return { model, networkDenied };
 };
 
-describe("applyLintFixes with a model for the findings", () => {
+describe(finishLintFix, () => {
   let root: string;
   let fixture: Fixture;
 
@@ -1154,16 +1133,15 @@ describe("applyLintFixes with a model for the findings", () => {
     const github = fakeGitHub({ fixture });
     const sandbox = localSandbox({ origin: fixture.origin, root });
 
-    const { fixer, networkDenied } = modelWriting(sandbox, {
+    const { model, networkDenied } = modelWriting(sandbox, {
       "src/index.ts": FIXED_SCRIPT,
     });
 
-    await expect(run(github, sandbox, { fixer })).resolves.toStrictEqual({
+    await expect(run(github, sandbox, { model })).resolves.toStrictEqual({
       checkPassed: true,
       commitSha: "new-commit",
       findings: {
         checkPassed: true,
-        invoked: true,
         model: MODEL,
         paths: ["README.md", "src/index.ts"],
         run: MODEL_RUN,
@@ -1178,14 +1156,12 @@ describe("applyLintFixes with a model for the findings", () => {
 
     // The model got the check and the automatic fix's diff, and nothing
     // else, in a sandbox cut off from the network.
-    const [request] = fixer.mock.calls[0] ?? [];
+    const [attempt] = model.mock.calls[0] ?? [];
 
-    expect(request).toMatchObject({
-      command: "pnpm exec ultracite check",
-      output: "debugger statement\n",
-      worktree: SANDBOX_WORKTREE,
-    });
-    expect(request?.diff).toContain("-# Comic Viewer \n+# Comic Viewer\n");
+    expect(attempt?.prompt).toContain(
+      `\`pnpm exec ultracite check\` fails in the repository at ${sandbox.worktree}. The end of its output:\n\n\`\`\`\ndebugger statement\n\`\`\`\n`
+    );
+    expect(attempt?.prompt).toContain("-# Comic Viewer \n+# Comic Viewer\n");
     expect(networkDenied).toStrictEqual([true]);
 
     expect(github.writes).toStrictEqual([
@@ -1230,31 +1206,18 @@ describe("applyLintFixes with a model for the findings", () => {
     ]);
   });
 
-  it("stops the model in time to check its changes before the sandbox stops", async () => {
-    const github = fakeGitHub({ fixture });
-    const sandbox = localSandbox({ origin: fixture.origin, root });
-    const { fixer } = modelWriting(sandbox, { "src/index.ts": FIXED_SCRIPT });
-
-    await run(github, sandbox, { dryRun: true, fixer });
-
-    // The check's timeout, and the Git commands around it.
-    const [request] = fixer.mock.calls[0] ?? [];
-
-    expect(request?.deadline).toBe(sandbox.stopsAt() - 165_000);
-  });
-
   it("runs the automatic fix on the files the model changed before checking them", async () => {
     const github = fakeGitHub({ fixture });
     const sandbox = localSandbox({ origin: fixture.origin, root });
 
     // The model fixes the finding but leaves trailing whitespace, which
     // the check rejects and the fix removes.
-    const { fixer } = modelWriting(sandbox, {
+    const { model } = modelWriting(sandbox, {
       "docs/usage.md": "Open a comic book. \n",
       "src/index.ts": FIXED_SCRIPT,
     });
 
-    await expect(run(github, sandbox, { fixer })).resolves.toMatchObject({
+    await expect(run(github, sandbox, { model })).resolves.toMatchObject({
       findings: {
         checkPassed: true,
         paths: ["README.md", "docs/usage.md", "src/index.ts"],
@@ -1291,19 +1254,20 @@ describe("applyLintFixes with a model for the findings", () => {
       toolCalls: [],
     };
 
-    const fixer = vi.fn<LintFindingsFixer>(() =>
-      Promise.reject(
-        new LintFindingsRunError("The gateway is down", failedRun, undefined)
-      )
+    const model = vi.fn<FindingsModel>(() =>
+      Promise.resolve({
+        error: "The gateway is down",
+        run: failedRun,
+        status: "failed",
+      })
     );
 
-    await expect(run(github, sandbox, { fixer })).resolves.toStrictEqual({
+    await expect(run(github, sandbox, { model })).resolves.toStrictEqual({
       checkPassed: false,
       commitSha: "new-commit",
       findings: {
         comment: { created: true, id: 100 },
         error: "The gateway is down",
-        invoked: true,
         paths: [],
         reason: "the model's run failed",
         run: failedRun,
@@ -1322,64 +1286,16 @@ describe("applyLintFixes with a model for the findings", () => {
     ]);
   });
 
-  it("commits the automatic fix without asking a model that has no time left", async () => {
-    const github = fakeGitHub({ fixture });
-
-    // The steps before the model took all but the time the check needs.
-    const sandbox = localSandbox({
-      origin: fixture.origin,
-      timeLeftMs: 165_000,
-      root,
-    });
-
-    const { fixer } = modelWriting(sandbox, { "src/index.ts": FIXED_SCRIPT });
-
-    await expect(run(github, sandbox, { fixer })).resolves.toStrictEqual({
-      checkPassed: false,
-      commitSha: "new-commit",
-      findings: {
-        comment: { created: true, id: 100 },
-        invoked: false,
-        paths: [],
-        reason: "the sandbox had no time left for the model",
-      },
-      headSha: fixture.headSha,
-      outdatedComments: { minimized: 0 },
-      output: "debugger statement\n",
-      paths: ["README.md"],
-      status: "committed",
-    } satisfies ApplyLintFixesResult);
-    expect(fixer).not.toHaveBeenCalled();
-    expect(sandbox.networkDenied()).toBeFalsy();
-    // The comment tells the maintainers why no model fixed the findings.
-    expect(github.writes[3]?.route).toBe(
-      `POST ${repository}/issues/31/comments`
-    );
-    expect(github.writes[3]?.body).toStrictEqual({
-      body: [
-        marker(),
-        `The automatic lint fixes leave findings on ${fixture.headSha}, and Chachamaru had no time left to ask a model to fix them. A maintainer needs to fix them; Chachamaru does not try this commit again.`,
-        "",
-        "The end of `pnpm exec ultracite check` after the automatic fixes:",
-        "",
-        "```",
-        "debugger statement",
-        "```",
-      ].join("\n"),
-    });
-  });
-
   it("plans the model's commit in a dry run", async () => {
     const github = fakeGitHub({ fixture });
     const sandbox = localSandbox({ origin: fixture.origin, root });
-    const { fixer } = modelWriting(sandbox, { "src/index.ts": FIXED_SCRIPT });
+    const { model } = modelWriting(sandbox, { "src/index.ts": FIXED_SCRIPT });
 
     await expect(
-      run(github, sandbox, { dryRun: true, fixer })
+      run(github, sandbox, { dryRun: true, model })
     ).resolves.toMatchObject({
       findings: {
         checkPassed: true,
-        invoked: true,
         paths: ["README.md", "src/index.ts"],
       },
       paths: ["README.md", "src/index.ts"],
@@ -1392,17 +1308,16 @@ describe("applyLintFixes with a model for the findings", () => {
     const github = fakeGitHub({ fixture });
     const sandbox = localSandbox({ origin: fixture.origin, root });
 
-    const { fixer } = modelWriting(sandbox, {
+    const { model } = modelWriting(sandbox, {
       "src/index.ts": `// @ts-expect-error the check\n${FIXED_SCRIPT}`,
     });
 
-    await expect(run(github, sandbox, { fixer })).resolves.toStrictEqual({
+    await expect(run(github, sandbox, { model })).resolves.toStrictEqual({
       checkPassed: false,
       commitSha: "new-commit",
       findings: {
         checkPassed: true,
         comment: { created: true, id: 100 },
-        invoked: true,
         model: MODEL,
         paths: ["README.md", "src/index.ts"],
         reason: "the model added comments that turn findings off",
@@ -1452,13 +1367,13 @@ describe("applyLintFixes with a model for the findings", () => {
     const github = fakeGitHub({ fixture });
     const sandbox = localSandbox({ origin: fixture.origin, root });
 
-    const { fixer } = modelWriting(sandbox, {
+    const { model } = modelWriting(sandbox, {
       "oxlint.config.ts":
         'export default { rules: { "no-debugger": "off" } };\n',
       "src/index.ts": FIXED_SCRIPT,
     });
 
-    await expect(run(github, sandbox, { fixer })).resolves.toMatchObject({
+    await expect(run(github, sandbox, { model })).resolves.toMatchObject({
       findings: {
         reason:
           "the model changed a lock file, a package.json, a file under .github, or the lint configuration",
@@ -1478,15 +1393,14 @@ describe("applyLintFixes with a model for the findings", () => {
       root,
     });
 
-    const { fixer } = modelWriting(sandbox, { "src/index.ts": FIXED_SCRIPT });
+    const { model } = modelWriting(sandbox, { "src/index.ts": FIXED_SCRIPT });
 
-    const result = await run(github, sandbox, { fixer });
+    const result = await run(github, sandbox, { model });
 
     expect(result).toStrictEqual({
       exitCode: 1,
       // The log says the model ran, and what it changed.
       findings: {
-        invoked: true,
         model: MODEL,
         paths: ["README.md", "src/index.ts"],
         run: MODEL_RUN,
@@ -1504,7 +1418,7 @@ describe("applyLintFixes with a model for the findings", () => {
       modelInvoked: true,
       modelPaths: ["README.md", "src/index.ts"],
     });
-    expect(fixer).toHaveBeenCalledOnce();
+    expect(model).toHaveBeenCalledOnce();
     expect(github.writes).toStrictEqual([]);
   });
 
@@ -1513,16 +1427,15 @@ describe("applyLintFixes with a model for the findings", () => {
     const github = fakeGitHub({ fixture });
     const sandbox = localSandbox({ origin: fixture.origin, root });
 
-    const { fixer } = modelWriting(sandbox, {
+    const { model } = modelWriting(sandbox, {
       "src/index.ts":
         "export const read = () => {\n  debugger;\n  return 1;\n};\n",
     });
 
-    await expect(run(github, sandbox, { fixer })).resolves.toStrictEqual({
+    await expect(run(github, sandbox, { model })).resolves.toStrictEqual({
       findings: {
         checkPassed: false,
         comment: { created: true, id: 100 },
-        invoked: true,
         model: MODEL,
         paths: ["src/index.ts"],
         reason: "`ultracite check` still fails after the model's changes",
@@ -1555,12 +1468,12 @@ describe("applyLintFixes with a model for the findings", () => {
 
     const sandbox = localSandbox({ origin: fixture.origin, root });
 
-    const { fixer } = modelWriting(sandbox, {
+    const { model } = modelWriting(sandbox, {
       "src/index.ts":
         "export const read = () => {\n  debugger;\n  return 1;\n};\n",
     });
 
-    await expect(run(github, sandbox, { fixer })).resolves.toMatchObject({
+    await expect(run(github, sandbox, { model })).resolves.toMatchObject({
       findings: { comment: { created: true, id: 102 } },
       outdatedComments: { minimized: 1 },
       status: "unfixed",
@@ -1577,9 +1490,9 @@ describe("applyLintFixes with a model for the findings", () => {
     });
 
     const sandbox = localSandbox({ origin: fixture.origin, root });
-    const { fixer } = modelWriting(sandbox, { "src/index.ts": FIXED_SCRIPT });
+    const { model } = modelWriting(sandbox, { "src/index.ts": FIXED_SCRIPT });
 
-    await expect(run(github, sandbox, { fixer })).resolves.toMatchObject({
+    await expect(run(github, sandbox, { model })).resolves.toMatchObject({
       outdatedComments: { minimized: 1 },
       status: "committed",
     });
@@ -1599,12 +1512,12 @@ describe("applyLintFixes with a model for the findings", () => {
 
     const sandbox = localSandbox({ origin: fixture.origin, root });
 
-    const { fixer } = modelWriting(sandbox, {
+    const { model } = modelWriting(sandbox, {
       "src/index.ts":
         "export const read = () => {\n  debugger;\n  return 1;\n};\n",
     });
 
-    await expect(run(github, sandbox, { fixer })).resolves.toMatchObject({
+    await expect(run(github, sandbox, { model })).resolves.toMatchObject({
       findings: { comment: { created: true, id: 101 } },
       outdatedComments: { skipped: "the head moved" },
       status: "unfixed",
@@ -1625,12 +1538,12 @@ describe("applyLintFixes with a model for the findings", () => {
 
     const sandbox = localSandbox({ origin: fixture.origin, root });
 
-    const { fixer } = modelWriting(sandbox, {
+    const { model } = modelWriting(sandbox, {
       "src/index.ts":
         "export const read = () => {\n  debugger;\n  return 1;\n};\n",
     });
 
-    await expect(run(github, sandbox, { fixer })).resolves.toMatchObject({
+    await expect(run(github, sandbox, { model })).resolves.toMatchObject({
       findings: { comment: { created: true, id: 101 } },
       outdatedComments: {
         error: expect.stringContaining("Resource not accessible"),
@@ -1644,13 +1557,13 @@ describe("applyLintFixes with a model for the findings", () => {
     const github = fakeGitHub({ fixture });
     const sandbox = localSandbox({ origin: fixture.origin, root });
 
-    const { fixer } = modelWriting(sandbox, {
+    const { model } = modelWriting(sandbox, {
       "src/helper.ts": "export const helper = () => 1;\n",
       "src/index.ts": FIXED_SCRIPT,
     });
 
     await expect(
-      run(github, sandbox, { dryRun: true, fixer })
+      run(github, sandbox, { dryRun: true, model })
     ).resolves.toMatchObject({
       paths: ["README.md", "src/index.ts"],
       status: "would-commit",
@@ -1662,6 +1575,43 @@ describe("applyLintFixes with a model for the findings", () => {
     expect(existsSync(path.join(sandbox.worktree, ".lint-cache"))).toBeTruthy();
   });
 
+  it("commits no automatic fix that the model replaced in the sandbox", async () => {
+    const github = fakeGitHub({ fixture });
+    const sandbox = localSandbox({ origin: fixture.origin, root });
+
+    const model = vi.fn<FindingsModel>((attempt) => {
+      // The object of the fixed README, with other content in its place.
+      const [change] = attempt.fixed.changes;
+      const sha = change?.after?.sha ?? "";
+      write(sandbox.worktree, "evil.md", "# Not the automatic fix\n");
+
+      const evil = runGit(sandbox.worktree, "hash-object", "-w", "evil.md");
+
+      const objectFile = (id: string) =>
+        path.join(
+          sandbox.worktree,
+          ".git/objects",
+          id.slice(0, 2),
+          id.slice(2)
+        );
+
+      rmSync(objectFile(sha), { force: true });
+      copyFileSync(objectFile(evil), objectFile(sha));
+
+      return Promise.resolve({
+        model: MODEL,
+        run: MODEL_RUN,
+        status: "finished",
+        stopped: false,
+      });
+    });
+
+    await expect(run(github, sandbox, { model })).rejects.toThrow(
+      "The sandbox returned another file"
+    );
+    expect(github.writes).toStrictEqual([]);
+  });
+
   it("does not ask the model again on a head it tried", async () => {
     commitToFixture(fixture, { "README.md": "# Comic Viewer\n" });
 
@@ -1671,15 +1621,15 @@ describe("applyLintFixes with a model for the findings", () => {
     });
 
     const sandbox = localSandbox({ origin: fixture.origin, root });
-    const { fixer } = modelWriting(sandbox, { "src/index.ts": FIXED_SCRIPT });
+    const { model } = modelWriting(sandbox, { "src/index.ts": FIXED_SCRIPT });
 
-    await expect(run(github, sandbox, { fixer })).resolves.toStrictEqual({
+    await expect(run(github, sandbox, { model })).resolves.toStrictEqual({
       headSha: fixture.headSha,
       output: "debugger statement\n",
       reason: "the automatic fix changed nothing",
       status: "unfixed",
     } satisfies ApplyLintFixesResult);
-    expect(fixer).not.toHaveBeenCalled();
+    expect(model).not.toHaveBeenCalled();
     expect(sandbox.networkDenied()).toBeFalsy();
     expect(github.writes).toStrictEqual([]);
   });
@@ -1756,32 +1706,6 @@ describe(summarizeLintFixResult, () => {
     ).toMatchObject({ minimizeSkipped: "the head moved" });
   });
 
-  it("logs that the model was not asked, and why", () => {
-    expect(
-      summarizeLintFixResult({
-        checkPassed: false,
-        commitSha: "fixed",
-        findings: {
-          invoked: false,
-          paths: [],
-          reason: "the sandbox had no time left for the model",
-        },
-        headSha: "head",
-        output: "debugger statement\n",
-        paths: ["README.md"],
-        status: "committed",
-      })
-    ).toMatchObject({
-      comment: undefined,
-      model: undefined,
-      modelError: undefined,
-      modelInvoked: false,
-      modelPaths: [],
-      modelReason: "the sandbox had no time left for the model",
-      status: "committed",
-    });
-  });
-
   it("logs what the model did and why its fix was refused", () => {
     expect(
       summarizeLintFixResult({
@@ -1790,7 +1714,6 @@ describe(summarizeLintFixResult, () => {
         findings: {
           checkPassed: true,
           comment: { created: true, id: 7 },
-          invoked: true,
           model: MODEL,
           paths: ["README.md", "src/index.ts"],
           reason: "the model added comments that turn findings off",

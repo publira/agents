@@ -31,8 +31,6 @@ export default defineConfig({
       // Vercel Sandbox it creates for itself, not a directory on the host, and
       // the tests name the same path in the commands they expect.
       files: [
-        "apps/chachamaru/src/ai/lint-findings-fixer.test.ts",
-        "apps/chachamaru/src/jobs/apply-lint-fixes.ts",
         "apps/chachamaru/src/jobs/apply-lint-fixes.test.ts",
         "apps/chachamaru/src/jobs/regenerate-generated-output.ts",
         "apps/chachamaru/src/jobs/regenerate-generated-output.test.ts",

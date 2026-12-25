@@ -5,8 +5,9 @@ import { describe, expect, it, vi } from "vitest";
 import type {
   evaluateRenovateUpdate,
   evaluateRenovateUpdatesEverywhere,
-  fixLintAndLog,
+  startLintFixAndLog,
 } from "#jobs/evaluate-renovate-update.ts";
+import type { StartLintFix } from "#jobs/lint-fix-session.ts";
 import type { Log } from "#runtime/log.ts";
 import type { SandboxRunner } from "#sandbox/runner.ts";
 
@@ -62,21 +63,24 @@ const setup = ({ autoMerge = false } = {}) => {
     () => Promise.resolve()
   );
 
-  const fixLint = vi.fn<typeof fixLintAndLog>(() => Promise.resolve(false));
+  const fixLint = vi.fn<typeof startLintFixAndLog>(() => Promise.resolve());
 
   const createSandbox = vi.fn<RenovateUpdateHandlerOptions["createSandbox"]>(
     () => sandbox
   );
+
+  const startLintFix = vi.fn<StartLintFix>();
 
   return {
     createSandbox,
     evaluate,
     evaluateEverywhere,
     fixLint,
+    startLintFix,
     context: { app, deadline: DEADLINE, log: vi.fn<Log>() },
     /** The pull requests evaluated one by one. */
     evaluated: () => evaluate.mock.calls.map(([options]) => options.pullNumber),
-    /** The pull requests the lint fixes were applied to. */
+    /** The pull requests whose lint fix was started. */
     fixed: () => fixLint.mock.calls.map(([options]) => options.pullNumber),
     handlers: createRenovateUpdateHandlers({
       readSettings: () => ({
@@ -87,6 +91,7 @@ const setup = ({ autoMerge = false } = {}) => {
       evaluate,
       evaluateEverywhere,
       fixLint,
+      startLintFix,
     }),
   };
 };
@@ -258,10 +263,17 @@ describe("check_suite", () => {
   });
 
   it.each(["failure", "timed_out"])(
-    "applies the lint fixes to the pull requests of a suite that ended in %s",
+    "starts the lint fix of the pull requests of a suite that ended in %s",
     async (conclusion) => {
-      const { context, createSandbox, evaluated, fixLint, fixed, handlers } =
-        setup();
+      const {
+        context,
+        createSandbox,
+        evaluated,
+        fixLint,
+        fixed,
+        handlers,
+        startLintFix,
+      } = setup();
 
       await handlers.check_suite(
         delivery("check_suite", {
@@ -278,16 +290,14 @@ describe("check_suite", () => {
 
       expect(options).toMatchObject({
         dryRun: false,
-        lintFix: { createReadToken: expect.any(Function), sandbox },
+        installationId: 42,
         owner: "publira",
         repo: "agents",
         reviewer: BOT,
+        start: startLintFix,
       });
-      // The sandbox stops within the delivery's function.
-      expect(createSandbox).toHaveBeenCalledWith(
-        expect.any(Function),
-        DEADLINE
-      );
+      // Its session has a sandbox of its own.
+      expect(createSandbox).not.toHaveBeenCalled();
 
       options?.log("info", "line");
 

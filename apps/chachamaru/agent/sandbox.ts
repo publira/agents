@@ -1,31 +1,35 @@
 import { defineSandbox } from "eve/sandbox";
-import { defineSandboxProvider } from "eve/sandbox/provider";
+import { VercelSandbox } from "eve/sandbox/vercel";
 
-const refuse = () =>
-  Promise.reject(
-    new Error("Chachamaru has no sandbox; its tools run without one")
-  );
+/**
+ * The vCPUs of the sandbox, which bring 2 GB of memory each. oxlint, when
+ * the configuration loads JS plugins, maps 6 GiB for each lint thread in one
+ * request, and a machine with heuristic overcommit and no swap, as a Vercel
+ * Sandbox is, refuses a request larger than its memory: with two vCPUs oxlint
+ * aborts before it lints a file. Four is the fewest that leave it room.
+ */
+const VCPUS = 4;
 
-// The agent has none of eve's sandbox tools (`defaultTools: false`), so no
-// session needs a sandbox. eve's default one would still have every Vercel
-// build prepare a Vercel Sandbox snapshot. This provider prepares nothing and
-// refuses to start, so eve creates no sandbox, and a session that ends has none
-// to delete.
-//
-// The skills update job does run in a Vercel Sandbox, but not in this one:
-// eve opens a sandbox only for an agent session, and a schedule handler that
-// calls a job directly starts none. The job creates its own through
-// `src/sandbox/runner.ts`.
-const NoSandbox = defineSandboxProvider({
-  environment: () => ({
-    onSessionEnd: () => Promise.resolve(),
-    prepare: () => Promise.resolve({}),
-    resume: refuse,
-    start: refuse,
-  }),
-  name: "none",
+// Without a `prepare` step, the build needs no Vercel credentials.
+export const environment = VercelSandbox.environment();
+
+// Only the sessions of the lint fix open a sandbox: eve opens one once a
+// hook or a tool asks for it, and the other sessions have no tool that does.
+export default defineSandbox(async () => {
+  const sandbox = await environment.open({
+    env: { CI: "true", COREPACK_ENABLE_DOWNLOAD_PROMPT: "0", NO_COLOR: "1" },
+    resources: { vcpus: VCPUS },
+  });
+
+  // eve's image has npm but no pnpm; Corepack runs the version that the
+  // repository's `packageManager` names.
+  const { exitCode, stderr } = await sandbox.run({
+    command: "sudo corepack enable pnpm",
+  });
+
+  if (exitCode !== 0) {
+    throw new Error(`Corepack could not enable pnpm: ${stderr}`);
+  }
+
+  return sandbox;
 });
-
-export const environment = NoSandbox.environment();
-
-export default defineSandbox(() => environment.open());

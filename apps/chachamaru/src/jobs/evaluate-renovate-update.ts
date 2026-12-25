@@ -5,14 +5,12 @@ import {
 import type { GitHubApp, Octokit } from "@publira/github";
 import { isRenovate } from "@publira/maintenance-policies";
 
-import type { LintFindingsFixer } from "#ai/lint-findings-fixer.ts";
 import { loggableFailure, withFields } from "#runtime/log.ts";
 import type { Log } from "#runtime/log.ts";
 import type { Settings } from "#runtime/settings.ts";
 import type { SandboxRunner } from "#sandbox/runner.ts";
 
-import { applyLintFixes, summarizeLintFixResult } from "./apply-lint-fixes.ts";
-import type { ApplyLintFixesResult } from "./apply-lint-fixes.ts";
+import { planLintFix, summarizeLintFixResult } from "./apply-lint-fixes.ts";
 import {
   approveEquivalentRenovateUpdate,
   createPrecedentScanCache,
@@ -23,12 +21,8 @@ import {
   autoMergeRenovateUpdate,
   summarizeAutoMergeResult,
 } from "./auto-merge-renovate-update.ts";
-import {
-  askReleaseAgeExemption,
-  minimizeOutdatedReleaseAgeQuestions,
-  summarizeReleaseAgeExemptionResult,
-} from "./exempt-release-age-violations.ts";
-import type { AskReleaseAgeExemptionResult } from "./exempt-release-age-violations.ts";
+import { minimizeOutdatedReleaseAgeQuestions } from "./exempt-release-age-violations.ts";
+import type { StartLintFix } from "./lint-fix-session.ts";
 import {
   regenerateGeneratedOutput,
   regenerationMovesHead,
@@ -55,21 +49,8 @@ const DEFERRING_SYNC_STATUSES = new Set<
   SyncDevContainerLockFileResult["status"]
 >(["committed", "head-moved", "would-commit"]);
 
-// The same for the bot's commit of automatic lint fixes.
-const DEFERRING_LINT_FIX_STATUSES = new Set<ApplyLintFixesResult["status"]>([
-  "committed",
-  "head-moved",
-  "would-commit",
-]);
-
-// The same for the bot's commit of the release age exemptions.
-const DEFERRING_EXEMPTION_STATUSES = new Set<
-  AskReleaseAgeExemptionResult["status"]
->(["committed", "head-moved", "would-commit"]);
-
 /**
- * What a job runs a repository's own commands with, such as its generators
- * or its lint tools.
+ * What the regeneration runs a repository's generators with.
  */
 export interface RepositorySandbox {
   sandbox: SandboxRunner;
@@ -183,109 +164,41 @@ const regenerateAndLog = async ({
   }
 };
 
-export interface FixLintOptions {
+export interface StartLintFixOptions {
   octokit: Octokit;
   owner: string;
   repo: string;
   pullNumber: number;
   /** The App's bot login, which authors the commit. */
   reviewer: string;
+  installationId: number;
   dryRun: boolean;
   log: Log;
-  lintFix: RepositorySandbox;
-  /** Fixes the findings the automatic fix leaves; see `applyLintFixes`. */
-  fixer?: LintFindingsFixer;
+  /** Starts the session that applies the lint fix. */
+  start: StartLintFix;
   /** Replaced in tests. */
-  fix?: typeof applyLintFixes;
-  /** Replaced in tests. */
-  exempt?: typeof askReleaseAgeExemption;
+  plan?: typeof planLintFix;
 }
 
 /**
- * Asks whether to exempt the versions that pnpm refused for
- * `minimumReleaseAge` on a head whose install failed, or commits the entries
- * a maintainer already approved, and logs the outcome or the failure. Tells
- * whether the head moves, or would in a dry run.
+ * Starts the lint fix of a Renovate pull request whose checks failed, in a
+ * session of its own, or logs why there is none. It does not wait for the
+ * session, which logs its outcome itself: approval and auto-merge refuse a
+ * head with a failed check, and the push of the bot's commit is evaluated
+ * anew.
  */
-const askExemptionAndLog = async (
-  { octokit, owner, repo, pullNumber, reviewer, dryRun, log }: FixLintOptions,
-  {
-    headSha,
-    reading,
-    exempt,
-  }: Pick<
-    Parameters<typeof askReleaseAgeExemption>[0],
-    "headSha" | "reading"
-  > & {
-    exempt: typeof askReleaseAgeExemption;
-  }
-): Promise<boolean> => {
-  const exemptionLog = withFields(log, {
-    job: "exempt-release-age-violations",
-    pullRequest: pullNumber,
-    dryRun,
-    owner,
-    repo,
-  });
-
-  try {
-    const result = await exempt({
-      botLogin: reviewer,
-      dryRun,
-      headSha,
-      octokit,
-      owner,
-      pullNumber,
-      reading,
-      repo,
-    });
-
-    const deferred = DEFERRING_EXEMPTION_STATUSES.has(result.status);
-    exemptionLog(
-      result.status === "refused" ? "warn" : "info",
-      "Release age exemption evaluated",
-      {
-        ...summarizeReleaseAgeExemptionResult(result),
-        evaluationDeferred: deferred,
-      }
-    );
-
-    return deferred;
-  } catch (error) {
-    // The install keeps failing until a maintainer acts or the window ends.
-    exemptionLog("error", "Release age exemption failed", {
-      ...loggableFailure.safeParse(error).data,
-      modelInvoked: false,
-    });
-
-    return false;
-  }
-};
-
-/**
- * Applies the automatic lint fixes to a Renovate pull request whose checks
- * failed, and logs the outcome or the failure. When pnpm refused to install
- * the head for `minimumReleaseAge`, it asks whether to exempt the versions
- * instead. Tells whether the head moves, or would in a dry run, so approval
- * and auto-merge wait for the push of the bot's commit.
- */
-export const fixLintAndLog = async (
-  options: FixLintOptions
-): Promise<boolean> => {
-  const {
-    octokit,
-    owner,
-    repo,
-    pullNumber,
-    reviewer,
-    dryRun,
-    log,
-    lintFix,
-    fixer,
-    fix = applyLintFixes,
-    exempt = askReleaseAgeExemption,
-  } = options;
-
+export const startLintFixAndLog = async ({
+  octokit,
+  owner,
+  repo,
+  pullNumber,
+  reviewer,
+  installationId,
+  dryRun,
+  log,
+  start,
+  plan = planLintFix,
+}: StartLintFixOptions): Promise<void> => {
   const lintFixLog = withFields(log, {
     job: "apply-lint-fixes",
     pullRequest: pullNumber,
@@ -295,33 +208,29 @@ export const fixLintAndLog = async (
   });
 
   try {
-    const result = await fix({
-      ...lintFix,
+    const planned = await plan({
       botLogin: reviewer,
-      dryRun,
-      fixer,
       octokit,
       owner,
       pullNumber,
       repo,
     });
 
-    const deferred = DEFERRING_LINT_FIX_STATUSES.has(result.status);
-    lintFixLog(
-      result.status === "failed" || result.status === "refused"
-        ? "warn"
-        : "info",
-      "Lint fix evaluated",
-      { ...summarizeLintFixResult(result), evaluationDeferred: deferred }
-    );
+    if (planned.status === "settled") {
+      lintFixLog(
+        "info",
+        "Lint fix evaluated",
+        summarizeLintFixResult(planned.result)
+      );
 
-    return result.status === "failed" && result.releaseAge !== undefined
-      ? askExemptionAndLog(options, {
-          exempt,
-          headSha: result.headSha,
-          reading: result.releaseAge,
-        })
-      : deferred;
+      return;
+    }
+
+    const session = await start({ ...planned.target, installationId });
+    lintFixLog("info", "Lint fix started", {
+      headSha: planned.target.headSha,
+      session,
+    });
   } catch (error) {
     // The files stay as they are, and CI keeps rejecting them.
     lintFixLog(
@@ -329,8 +238,6 @@ export const fixLintAndLog = async (
       "Lint fix failed",
       loggableFailure.safeParse(error).data
     );
-
-    return false;
   }
 };
 
@@ -512,31 +419,25 @@ export interface EvaluateRenovateUpdatesEverywhereOptions {
   settings: RenovateUpdateSettings;
   /** Only the pull requests from this branch, such as after a precedent merged. */
   headRef?: string;
-  /**
-   * Regenerates generated output and applies the automatic lint fixes in
-   * this sandbox; see `regeneration`.
-   */
+  /** Regenerates generated output in this sandbox; see `regeneration`. */
   sandbox?: SandboxRunner;
-  /**
-   * Fixes the findings the automatic lint fixes leave, in the sandbox; see
-   * `applyLintFixes`.
-   */
-  fixer?: LintFindingsFixer;
+  /** Starts the lint fix of the pull requests whose checks failed. */
+  startLintFix?: StartLintFix;
   /** Replaced in tests. */
   evaluate?: typeof evaluateRenovateUpdate;
   /** Replaced in tests. */
   regenerate?: typeof regenerateGeneratedOutput;
   /** Replaced in tests. */
-  fixLint?: typeof applyLintFixes;
+  planFix?: typeof planLintFix;
 }
 
 /**
  * How many pull requests of one repository the sweep runs a sandbox for at
- * once. A regeneration's sandbox and a lint fix's can each live up to 690
- * seconds, of the 800 the function running the sweep has, so one after
- * another, a slow one would leave the next too little time, every hour
- * again. A sandbox that would no longer stop within the function is not
- * started at all (`limitSandboxesToDeadline`).
+ * once. A regeneration's sandbox can live up to 690 seconds, of the 800 the
+ * function running the sweep has, so one after another, a slow one would
+ * leave the next too little time, every hour again. A sandbox that would no
+ * longer stop within the function is not started at all
+ * (`limitSandboxesToDeadline`).
  */
 export const SWEEP_SANDBOX_CONCURRENCY = 4;
 
@@ -563,11 +464,12 @@ const forEachConcurrently = async <T>(
  * fails is logged, and the others still run.
  *
  * With a sandbox, it first regenerates the generated output of a
- * repository's pull requests, a few at a time, and applies the automatic lint
- * fixes to those whose checks failed, then evaluates the rest one at a time;
- * a pull request whose head either moves, or would in a dry run, is left to
- * the push's evaluation. Pass a sandbox limited to the function's deadline:
- * the jobs leave a pull request whose sandbox it refuses to a later run.
+ * repository's pull requests, a few at a time, then evaluates the rest one
+ * at a time; a pull request whose head the regeneration moves, or would in a
+ * dry run, is left to the push's evaluation. Pass a sandbox limited to the
+ * function's deadline: the job leaves a pull request whose sandbox it
+ * refuses to a later run. With `startLintFix`, it starts the lint fix of
+ * those whose checks failed, which runs on its own.
  */
 export const evaluateRenovateUpdatesEverywhere = async ({
   app,
@@ -575,10 +477,10 @@ export const evaluateRenovateUpdatesEverywhere = async ({
   settings,
   headRef,
   sandbox,
-  fixer,
+  startLintFix,
   evaluate = evaluateRenovateUpdate,
   regenerate = regenerateGeneratedOutput,
-  fixLint = applyLintFixes,
+  planFix = planLintFix,
 }: EvaluateRenovateUpdatesEverywhereOptions): Promise<void> => {
   const [repositories, reviewer] = await Promise.all([
     listAppRepositories(app),
@@ -619,35 +521,22 @@ export const evaluateRenovateUpdatesEverywhere = async ({
               sandbox,
             };
 
-            const pullRequest = {
-              dryRun: settings.dryRun,
-              log: repositoryLog,
-              octokit,
-              owner,
-              repo,
-              reviewer,
-            };
-
             await forEachConcurrently(
               renovatePulls,
               SWEEP_SANDBOX_CONCURRENCY,
               async (pullNumber) => {
-                // The lint fix reads the checks of the head the regeneration
-                // leaves as it is.
                 if (
-                  (await regenerateAndLog({
-                    ...pullRequest,
+                  await regenerateAndLog({
+                    dryRun: settings.dryRun,
+                    log: repositoryLog,
+                    regeneration: repositorySandbox,
+                    octokit,
+                    owner,
                     pullNumber,
                     regenerate,
-                    regeneration: repositorySandbox,
-                  })) ||
-                  (await fixLintAndLog({
-                    ...pullRequest,
-                    fix: fixLint,
-                    fixer,
-                    lintFix: repositorySandbox,
-                    pullNumber,
-                  }))
+                    repo,
+                    reviewer,
+                  })
                 ) {
                   deferred.add(pullNumber);
                 }
@@ -658,6 +547,24 @@ export const evaluateRenovateUpdatesEverywhere = async ({
           // One at a time, so a repository with many updates does not burst.
           for (const pullNumber of renovatePulls) {
             if (!deferred.has(pullNumber)) {
+              // The lint fix reads the checks of the head the regeneration
+              // leaves as it is.
+              if (startLintFix !== undefined) {
+                // oxlint-disable-next-line no-await-in-loop -- see above
+                await startLintFixAndLog({
+                  dryRun: settings.dryRun,
+                  log: repositoryLog,
+                  plan: planFix,
+                  start: startLintFix,
+                  installationId,
+                  octokit,
+                  owner,
+                  pullNumber,
+                  repo,
+                  reviewer,
+                });
+              }
+
               // oxlint-disable-next-line no-await-in-loop -- see above
               await evaluate({
                 log: repositoryLog,

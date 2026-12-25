@@ -2,7 +2,7 @@ import { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, it } from "vitest";
 
 import { createModelExclusionEditor } from "./exclusion-editor.ts";
-import { AGENT_REASONING } from "./models.ts";
+import { EXCLUSION_EDITOR_REASONING } from "./models.ts";
 
 // A made-up model ID: the calls go to a stand-in.
 const MODEL = "provider/model";
@@ -52,7 +52,9 @@ describe(createModelExclusionEditor, () => {
     expect(sent).toContain("- next@16.3.8");
     expect(sent).toContain("3:   - next@16.3.8");
     expect(sent).toContain("do not judge it");
-    expect(model.doGenerateCalls[0]?.reasoning).toBe(AGENT_REASONING);
+    expect(model.doGenerateCalls[0]?.reasoning).toBe(
+      EXCLUSION_EDITOR_REASONING
+    );
   });
 
   it("rejects an answer that is not line numbers", async () => {

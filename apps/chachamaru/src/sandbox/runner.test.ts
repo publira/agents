@@ -8,10 +8,7 @@ import {
 import type { Sandbox, SandboxOptions, SandboxRunner } from "./runner.ts";
 
 const sandbox: Sandbox = {
-  denyNetwork: () => Promise.resolve(),
   run: () => Promise.resolve({ exitCode: 0, stderr: "", stdout: "" }),
-  stopsAt: 0,
-  writeFile: () => Promise.resolve(),
 };
 
 // A runner whose function has this much time left, and the sandboxes it
