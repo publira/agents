@@ -2,12 +2,12 @@ import { createGitHubClient } from "@publira/github";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
-import { readAgentAssistedPullRequest } from "./read-agent-assisted-pull-request.ts";
+import { CHANGE_REQUEST_MARKER } from "./change-request-grounds.ts";
+import { readReviewedPullRequest } from "./read-reviewed-pull-request.ts";
 import {
-  AGENT_DISCLOSURES_MARKER,
-  reviewAgentDisclosures,
-  summarizeReviewAgentDisclosuresResult,
-} from "./review-agent-disclosures.ts";
+  requestChanges,
+  summarizeRequestChangesResult,
+} from "./request-changes.ts";
 
 const PULL = "/repos/publira/agents/pulls/70";
 const BOT = "chachamaru-bot[bot]";
@@ -39,12 +39,16 @@ const fakePullRequest = () => {
     author: "ykzts",
     body: "Text.",
     draft: false,
+    // Changed files GitHub counts but does not list.
+    unlistedFiles: 0,
     // Commits GitHub counts but does not list.
     unlisted: 0,
     messages: [`feat: x\n\n${CLAUDE}`],
     sha: "head",
   };
 
+  /** The source of each file it changes, by path; `null` once deleted. */
+  const files = new Map<string, string | null>();
   const reviews: Review[] = [];
   const writes: string[] = [];
   const dismissals: (string | undefined)[] = [];
@@ -100,6 +104,32 @@ const fakePullRequest = () => {
     });
   };
 
+  /** The files it changes, or what one of them holds. */
+  const answerFiles = (path: string): Response | undefined => {
+    if (path === `${PULL}/files`) {
+      return Response.json(
+        [...files].map(([filename, source]) => ({
+          filename,
+          status: source === null ? "removed" : "modified",
+        }))
+      );
+    }
+
+    const source =
+      files.get(
+        decodeURIComponent(path).replace("/repos/publira/agents/contents/", "")
+      ) ?? undefined;
+
+    return source === undefined
+      ? undefined
+      : Response.json({
+          content: Buffer.from(source).toString("base64"),
+          encoding: "base64",
+          size: source.length,
+          type: "file",
+        });
+  };
+
   const answer = (
     method: string,
     path: string,
@@ -117,6 +147,7 @@ const fakePullRequest = () => {
     if (path === PULL) {
       return Response.json({
         body: pull.body,
+        changed_files: files.size + pull.unlistedFiles,
         commits: pull.messages.length + pull.unlisted,
         draft: pull.draft,
         head: { sha: pull.sha },
@@ -124,6 +155,12 @@ const fakePullRequest = () => {
         state: "open",
         user: { login: pull.author },
       });
+    }
+
+    const fileResponse = answerFiles(path);
+
+    if (fileResponse !== undefined) {
+      return fileResponse;
     }
 
     if (path === `${PULL}/commits`) {
@@ -210,6 +247,7 @@ const fakePullRequest = () => {
   return {
     after,
     dismissals,
+    files,
     hidden,
     pull,
     reviews,
@@ -222,11 +260,11 @@ const fakePullRequest = () => {
     },
     /** Handles a delivery: reads the pull request, then runs the job. */
     async run({ dryRun = false } = {}) {
-      return reviewAgentDisclosures({
+      return requestChanges({
         ...location,
         dryRun,
         octokit,
-        pullRequest: await readAgentAssistedPullRequest(octokit, location),
+        pullRequest: await readReviewedPullRequest(octokit, location),
         reviewer: BOT,
       });
     },
@@ -234,19 +272,20 @@ const fakePullRequest = () => {
   };
 };
 
-describe(reviewAgentDisclosures, () => {
+describe(requestChanges, () => {
   it("requests changes once on a mismatch that is delivered twice", async () => {
     const github = fakePullRequest();
 
     await expect(github.run()).resolves.toStrictEqual({
       commits: 1,
+      files: [],
       headSha: "head",
-      reason: "1 missing",
+      reason: "Assisted-by trailers: 1 missing",
       reviews: [1],
       status: "requested",
     });
     await expect(github.run()).resolves.toMatchObject({
-      reason: "changes are already requested",
+      reason: "changes are already requested: Assisted-by trailers: 1 missing",
       status: "left",
     });
     expect(github.states()).toStrictEqual(["CHANGES_REQUESTED"]);
@@ -263,7 +302,7 @@ describe(reviewAgentDisclosures, () => {
       status: "dismissed",
     });
     expect(github.dismissals).toStrictEqual([
-      "No change to the Assisted-by trailers is needed any more: the body ends with the disclosures of its commits.",
+      "No change is needed any more: the body ends with the disclosures of its commits; it changes no file under .chachamaru/ that the bot reads.",
     ]);
     await expect(github.run()).resolves.toMatchObject({ status: "left" });
 
@@ -375,7 +414,7 @@ describe(reviewAgentDisclosures, () => {
 
     const body = github.reviews[0]?.body ?? "";
 
-    expect(body.startsWith(AGENT_DISCLOSURES_MARKER)).toBeTruthy();
+    expect(body.startsWith(CHANGE_REQUEST_MARKER)).toBeTruthy();
     expect(body).toContain(`does not:\n\n\`\`\`text\n${CODEX}\n\`\`\``);
     expect(body).toContain(`\`\`\`text\n${CLAUDE}\n${CODEX}\n\`\`\``);
   });
@@ -433,7 +472,8 @@ describe(reviewAgentDisclosures, () => {
     github.pull.sha = "new-head";
 
     await expect(github.run()).resolves.toMatchObject({
-      reason: "no commit discloses an agent",
+      reason:
+        "no commit discloses an agent; it changes no file under .chachamaru/ that the bot reads",
       resolvedReviews: { minimized: 1 },
       status: "dismissed",
     });
@@ -462,12 +502,12 @@ describe(reviewAgentDisclosures, () => {
       { body: "Another check.", login: BOT, state: "CHANGES_REQUESTED" },
       { body: "Same update.", login: BOT, state: "APPROVED" },
       {
-        body: AGENT_DISCLOSURES_MARKER,
+        body: CHANGE_REQUEST_MARKER,
         login: "ykzts",
         state: "CHANGES_REQUESTED",
       },
       { body: "Another check.", login: BOT, state: "DISMISSED" },
-      { body: AGENT_DISCLOSURES_MARKER, login: "ykzts", state: "DISMISSED" },
+      { body: CHANGE_REQUEST_MARKER, login: "ykzts", state: "DISMISSED" },
     ].map(({ body, login, state }, index) => ({
       body,
       state,
@@ -569,11 +609,207 @@ describe(reviewAgentDisclosures, () => {
   });
 });
 
-describe(summarizeReviewAgentDisclosuresResult, () => {
+const REGENERATE = ".chachamaru/regenerate.yml";
+const REVIEW_SIZE = ".chachamaru/review-size.yml";
+const VALID = "triggers: [a]\npaths: [b]\ncommand: c\n";
+const INVALID = "triggers: [a]\npaths: [b]\n";
+
+/**
+ * A pull request without a disclosure that leaves the regeneration file
+ * invalid.
+ */
+const fakeConfigChange = (path = REGENERATE, source = INVALID) => {
+  const github = fakePullRequest();
+  github.pull.messages = ["feat: x"];
+  github.files.set(path, source);
+
+  return github;
+};
+
+describe("requestChanges for the files that configure the bot", () => {
+  it("requests changes with the parser's reason", async () => {
+    const github = fakeConfigChange();
+    github.files.set("src/index.ts", "");
+
+    await expect(github.run()).resolves.toMatchObject({
+      files: [REGENERATE],
+      reason: expect.stringMatching(
+        /^\.chachamaru\/regenerate\.yml: .*command/u
+      ),
+      reviews: [1],
+      status: "requested",
+    });
+
+    const body = github.reviews[0]?.body ?? "";
+
+    expect(body.startsWith(CHANGE_REQUEST_MARKER)).toBeTruthy();
+    expect(body).toMatch(/```text\n\.chachamaru\/regenerate\.yml: .*command/u);
+    expect(body).toContain(
+      "https://chachamaru.publira.dev/schemas/regenerate/v1.json"
+    );
+    expect(body).not.toContain("Assisted-by");
+  });
+
+  it("dismisses the request once a push makes the file valid", async () => {
+    const github = fakeConfigChange();
+    await github.run();
+
+    github.files.set(REGENERATE, VALID);
+    github.pull.sha = "new-head";
+
+    await expect(github.run()).resolves.toMatchObject({
+      resolvedReviews: { minimized: 1 },
+      reviews: [1],
+      status: "dismissed",
+    });
+    expect(github.states()).toStrictEqual(["DISMISSED"]);
+  });
+
+  it("updates the request when the reason changes, and names every invalid file", async () => {
+    const github = fakeConfigChange();
+    await github.run();
+
+    github.files.set(REVIEW_SIZE, "weights: 1");
+
+    await expect(github.run()).resolves.toMatchObject({
+      reviews: [1],
+      status: "updated",
+    });
+    expect(github.reviews[0]?.body).toContain(`\`${REGENERATE}\``);
+    expect(github.reviews[0]?.body).toContain(`\`${REVIEW_SIZE}\``);
+    await expect(github.run()).resolves.toMatchObject({ status: "left" });
+  });
+
+  it.each([
+    ["deletes the file", [[REGENERATE, null] as const]],
+    ["no longer changes it", []],
+  ])("dismisses once the pull request %s", async (_label, files) => {
+    const github = fakeConfigChange();
+    await github.run();
+
+    github.files.clear();
+
+    for (const [path, source] of files) {
+      github.files.set(path, source);
+    }
+
+    await expect(github.run()).resolves.toMatchObject({ status: "dismissed" });
+  });
+
+  it("keeps one request for both grounds until neither is left", async () => {
+    const github = fakeConfigChange();
+    github.pull.messages = [`feat: x\n\n${CLAUDE}`];
+
+    const steps = [
+      ["Text.", INVALID],
+      [FIXED, INVALID],
+      ["Text.", VALID],
+      [FIXED, VALID],
+    ] as const;
+
+    const seen: unknown[] = [];
+
+    for (const [body, source] of steps) {
+      github.pull.body = body;
+      github.files.set(REGENERATE, source);
+      // oxlint-disable-next-line no-await-in-loop -- one delivery after another
+      const { status } = await github.run();
+      const text = github.reviews[0]?.body ?? "";
+
+      seen.push([
+        status,
+        text.includes(CLAUDE),
+        text.includes(REGENERATE),
+        github.states(),
+      ]);
+    }
+
+    expect(seen).toStrictEqual([
+      ["requested", true, true, ["CHANGES_REQUESTED"]],
+      ["updated", false, true, ["CHANGES_REQUESTED"]],
+      ["updated", true, false, ["CHANGES_REQUESTED"]],
+      ["dismissed", true, false, ["DISMISSED"]],
+    ]);
+  });
+
+  it("keeps the disclosures it cannot judge in the request", async () => {
+    const github = fakeConfigChange();
+    github.pull.messages = [`feat: x\n\n${CLAUDE}`];
+    await github.run();
+
+    github.pull.unlisted = 250;
+    github.files.set(REGENERATE, VALID);
+
+    await expect(github.run()).resolves.toMatchObject({ status: "updated" });
+    expect(github.states()).toStrictEqual(["CHANGES_REQUESTED"]);
+    expect(github.reviews[0]?.body).toContain(CLAUDE);
+    expect(github.reviews[0]?.body).not.toContain(REGENERATE);
+  });
+
+  it("keeps the files it cannot judge in the request", async () => {
+    const github = fakeConfigChange();
+    await github.run();
+
+    github.files.clear();
+    github.pull.unlistedFiles = 3001;
+
+    await expect(github.run()).resolves.toMatchObject({
+      reason: "GitHub lists only 0 of its 3001 changed files",
+      status: "left",
+    });
+    expect(github.states()).toStrictEqual(["CHANGES_REQUESTED"]);
+  });
+
+  it("changes a request that still stands from before the files were a ground", async () => {
+    const github = fakeConfigChange();
+    github.pull.unlisted = 250;
+    github.reviews.push({
+      body: `${CHANGE_REQUEST_MARKER}\n\nThe trailers differ.`,
+      commit_id: "head",
+      id: 1,
+      state: "CHANGES_REQUESTED",
+      user: { login: BOT },
+    });
+
+    await expect(github.run()).resolves.toMatchObject({
+      reviews: [1],
+      status: "updated",
+    });
+    expect(github.reviews[0]?.body).toContain("The trailers differ.");
+    expect(github.reviews[0]?.body).toContain(REGENERATE);
+  });
+
+  it("shows what the file holds in a code block only", async () => {
+    const github = fakeConfigChange(REVIEW_SIZE, 'weights: []\n"```@ykzts": 1');
+
+    await github.run();
+
+    expect(github.reviews[0]?.body).toMatch(/````text\n.*```@ykzts.*\n````/u);
+  });
+
+  it("leaves a draft and a pull request the bot opened", async () => {
+    const github = fakeConfigChange();
+    github.pull.draft = true;
+
+    await expect(github.run()).resolves.toMatchObject({
+      reason: "it is a draft",
+      status: "left",
+    });
+
+    github.pull.draft = false;
+    github.pull.author = BOT;
+
+    await expect(github.run()).resolves.toMatchObject({ status: "left" });
+    expect(github.writes).toStrictEqual([]);
+  });
+});
+
+describe(summarizeRequestChangesResult, () => {
   it("logs the decision without a model", () => {
     expect(
-      summarizeReviewAgentDisclosuresResult({
+      summarizeRequestChangesResult({
         commits: 1,
+        files: [".chachamaru/regenerate.yml"],
         headSha: "head",
         reason: "1 missing",
         reviews: [1],
@@ -581,6 +817,7 @@ describe(summarizeReviewAgentDisclosuresResult, () => {
       })
     ).toStrictEqual({
       commits: 1,
+      files: [".chachamaru/regenerate.yml"],
       headSha: "head",
       minimizeError: undefined,
       minimizeErrorStatus: undefined,
@@ -602,8 +839,9 @@ describe(summarizeReviewAgentDisclosuresResult, () => {
     "logs what became of the dismissed reviews: %o",
     (resolvedReviews, fields) => {
       expect(
-        summarizeReviewAgentDisclosuresResult({
+        summarizeRequestChangesResult({
           commits: 1,
+          files: [],
           headSha: "head",
           reason: "no commit discloses an agent",
           status: "left",

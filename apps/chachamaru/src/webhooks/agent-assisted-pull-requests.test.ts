@@ -3,9 +3,10 @@ import type { GitHubApp, WebhookDelivery } from "@publira/github";
 import { describe, expect, it, vi } from "vitest";
 
 import type { approveOnCodexReview } from "#jobs/approve-on-codex-review.ts";
+import type { commentOnUnknownConfigFiles } from "#jobs/comment-on-unknown-config-files.ts";
 import type { labelAgentAssistedPullRequest } from "#jobs/label-agent-assisted-pull-request.ts";
-import type { readAgentAssistedPullRequest } from "#jobs/read-agent-assisted-pull-request.ts";
-import type { reviewAgentDisclosures } from "#jobs/review-agent-disclosures.ts";
+import type { readReviewedPullRequest } from "#jobs/read-reviewed-pull-request.ts";
+import type { requestChanges } from "#jobs/request-changes.ts";
 import type { Log } from "#runtime/log.ts";
 
 import { createAgentAssistedPullRequestHandlers } from "./agent-assisted-pull-requests.ts";
@@ -16,11 +17,15 @@ const BOT = "chachamaru-bot[bot]";
 const pullRequest = {
   author: "ykzts",
   body: "",
+  changedFileCount: 0,
   commitCount: 0,
   commits: [],
+  configFiles: [],
   draft: false,
+  files: [],
   headSha: "head",
   labels: [],
+  listedFileCount: 0,
   open: true,
 };
 
@@ -36,15 +41,24 @@ const setup = ({
       status: "skipped",
     })
   ),
+  comment = vi.fn<typeof commentOnUnknownConfigFiles>(() =>
+    Promise.resolve({
+      comment: { created: true, id: 8 },
+      files: [".chachamaru/regenerate.yaml"],
+      headSha: "head",
+      status: "commented",
+    })
+  ),
   label = vi.fn<typeof labelAgentAssistedPullRequest>(() =>
     Promise.resolve({ commits: 2, status: "added" })
   ),
-  read = vi.fn<typeof readAgentAssistedPullRequest>(() =>
+  read = vi.fn<typeof readReviewedPullRequest>(() =>
     Promise.resolve(pullRequest)
   ),
-  review = vi.fn<typeof reviewAgentDisclosures>(() =>
+  review = vi.fn<typeof requestChanges>(() =>
     Promise.resolve({
       commits: 2,
+      files: [],
       headSha: "head",
       reason: "1 missing",
       reviews: [5],
@@ -63,12 +77,14 @@ const setup = ({
     context: { app, log: vi.fn<Log>() },
     handlers: createAgentAssistedPullRequestHandlers({
       approve,
+      comment,
       label,
       read,
       review,
       readSettings: () => ({ dryRun, renovateAutoMerge: false }),
     }),
     approve,
+    comment,
     label,
     read,
     review,
@@ -133,12 +149,13 @@ describe(createAgentAssistedPullRequestHandlers, () => {
       );
       expect(context.log).toHaveBeenCalledWith(
         "info",
-        "Agent disclosures evaluated",
+        "Request for changes evaluated",
         {
           ...fields,
           commits: 2,
+          files: [],
           headSha: "head",
-          job: "review-agent-disclosures",
+          job: "request-changes",
           minimizeError: undefined,
           minimizeErrorStatus: undefined,
           minimizedReviews: undefined,
@@ -150,17 +167,51 @@ describe(createAgentAssistedPullRequestHandlers, () => {
     }
   );
 
-  it.each<[string, Changes | undefined]>([
-    ["reopened", undefined],
-    ["edited", { body: { from: "Old." } }],
-  ])("only reviews a pull request on %s", async (action, changes) => {
-    const { context, handlers, label, review } = setup();
+  it("names the unknown configuration files from the same read", async () => {
+    const { comment, context, handlers } = setup({ dryRun: true });
 
-    await handlers.pull_request(delivery(action, changes), context);
+    await handlers.pull_request(delivery("synchronize"), context);
 
-    expect(label).not.toHaveBeenCalled();
-    expect(review).toHaveBeenCalledOnce();
+    expect(comment).toHaveBeenCalledWith({
+      octokit,
+      pullRequest,
+      botLogin: BOT,
+      dryRun: true,
+      owner: "publira",
+      pullNumber: 70,
+      repo: "agents",
+    });
+    expect(context.log).toHaveBeenCalledWith(
+      "info",
+      "Unknown configuration files evaluated",
+      {
+        ...fields,
+        comment: 8,
+        commentCreated: true,
+        files: [".chachamaru/regenerate.yaml"],
+        headSha: "head",
+        job: "comment-on-unknown-config-files",
+        reason: undefined,
+        status: "commented",
+      }
+    );
   });
+
+  it.each<[string, Changes | undefined, number]>([
+    ["reopened", undefined, 1],
+    ["edited", { body: { from: "Old." } }, 0],
+  ])(
+    "reviews a pull request without labelling it on %s",
+    async (action, changes, comments) => {
+      const { comment, context, handlers, label, review } = setup();
+
+      await handlers.pull_request(delivery(action, changes), context);
+
+      expect(label).not.toHaveBeenCalled();
+      expect(review).toHaveBeenCalledOnce();
+      expect(comment).toHaveBeenCalledTimes(comments);
+    }
+  );
 
   it.each<[string, Changes | undefined]>([
     ["closed", undefined],
@@ -192,12 +243,13 @@ describe(createAgentAssistedPullRequestHandlers, () => {
         });
       }),
       dryRun: true,
-      review: vi.fn<typeof reviewAgentDisclosures>(async () => {
+      review: vi.fn<typeof requestChanges>(async () => {
         await Promise.resolve();
         steps.push("review");
 
         return {
           commits: 2,
+          files: [],
           headSha: "head",
           reason: "no commit discloses an agent",
           reviews: [5],
@@ -258,9 +310,10 @@ describe(createAgentAssistedPullRequestHandlers, () => {
 
   it("warns when the dismissed change request could not be minimized", async () => {
     const { context, handlers } = setup({
-      review: vi.fn<typeof reviewAgentDisclosures>(() =>
+      review: vi.fn<typeof requestChanges>(() =>
         Promise.resolve({
           commits: 2,
+          files: [],
           headSha: "head",
           reason: "no commit discloses an agent",
           resolvedReviews: { error: "Forbidden", status: 403 },
@@ -274,7 +327,7 @@ describe(createAgentAssistedPullRequestHandlers, () => {
 
     expect(context.log).toHaveBeenCalledWith(
       "warn",
-      "Agent disclosures evaluated",
+      "Request for changes evaluated",
       expect.objectContaining({
         minimizeError: "Forbidden",
         minimizeErrorStatus: 403,
@@ -311,7 +364,7 @@ describe(createAgentAssistedPullRequestHandlers, () => {
 
   it("logs a failed read for every job", async () => {
     const { context, handlers, read } = setup({
-      read: vi.fn<typeof readAgentAssistedPullRequest>(forbidden),
+      read: vi.fn<typeof readReviewedPullRequest>(forbidden),
     });
 
     await expect(
@@ -321,7 +374,8 @@ describe(createAgentAssistedPullRequestHandlers, () => {
     expect(read).toHaveBeenCalledOnce();
     expect(context.log.mock.calls.map(([, message]) => message)).toStrictEqual([
       "Agent assistance label evaluation failed",
-      "Agent disclosures evaluation failed",
+      "Request for changes evaluation failed",
+      "Unknown configuration files evaluation failed",
       "Codex review evaluation failed",
     ]);
   });

@@ -20,6 +20,8 @@ export interface AgentAssistedPullRequest {
   commitCount: number;
   /** Its commits, oldest first, as far as GitHub lists them. */
   commits: { sha: string; message: string }[];
+  /** How many files it changes; GitHub lists at most 3,000 of them. */
+  changedFileCount: number;
 }
 
 /**
@@ -45,6 +47,7 @@ export const readAgentAssistedPullRequest = async (
   return {
     author: data.user?.login,
     body: data.body ?? "",
+    changedFileCount: data.changed_files,
     commitCount: data.commits,
     commits: commits.map(({ commit, sha }) => ({
       message: commit.message,

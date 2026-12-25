@@ -66,3 +66,59 @@ export const readOptionalRepositoryFile = async (
     throw error;
   }
 };
+
+export type BoundedRepositoryFileReading =
+  | { result: "file"; source: string }
+  | { result: "missing" }
+  /** The path holds something else, such as a submodule or a broken symlink. */
+  | { result: "not-a-file" }
+  | { result: "too-large"; size: number };
+
+/**
+ * Reads a text file of at most `maxBytes` from a repository, and tells why it
+ * did not otherwise: for a file nobody vouched for, such as one at the head of
+ * a pull request. The contents API returns a file whole up to 1 MB, so
+ * `maxBytes` stays below that.
+ */
+export const readBoundedRepositoryFile = async (
+  octokit: Octokit,
+  {
+    owner,
+    repo,
+    path,
+    ref,
+    maxBytes,
+  }: RepositoryFileLocation & { maxBytes: number }
+): Promise<BoundedRepositoryFileReading> => {
+  try {
+    const { data } = await octokit.rest.repos.getContent({
+      owner,
+      path,
+      ref,
+      repo,
+    });
+
+    if (Array.isArray(data) || data.type !== "file") {
+      return { result: "not-a-file" };
+    }
+
+    if (data.size > maxBytes) {
+      return { result: "too-large", size: data.size };
+    }
+
+    if (data.encoding !== "base64") {
+      throw new Error(`${owner}/${repo}/${path} came back without its content`);
+    }
+
+    return {
+      result: "file",
+      source: Buffer.from(data.content, "base64").toString("utf-8"),
+    };
+  } catch (error) {
+    if (requestFailure.safeParse(error).data?.status === 404) {
+      return { result: "missing" };
+    }
+
+    throw error;
+  }
+};

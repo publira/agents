@@ -125,7 +125,7 @@ ${MARK.replace("<svg ", '<svg aria-hidden="true" ')}
 <h3>Renovate pull requests</h3>
 <p>Approves an update once a maintainer has ${section("renovate-approval", "approved and merged the same one")} in another repository, and can have GitHub ${section("renovate-auto-merge", "merge it")}. Commits what Renovate leaves behind: ${section("dev-container-lock-files", "Dev Container lock files")}, ${section("generated-output", "generated output")}, and ${section("lint-fixes", "lint fixes")}. Asks a maintainer whether to ${section("release-age-exemptions", "exempt a version")} that is too new for pnpm's <code>minimumReleaseAge</code>.</p>
 <h3>Reviews and approvals</h3>
-<p>Approves a pull request ${section("approving-on-a-maintainers-command", "on a maintainer's command")}, or ${section("approving-on-codexs-code-review", "when Codex's code review has no findings")}. Requests changes while a description does not ${section("reviewing-agent-disclosures", "disclose the coding agents")} that its commits do. Labels the pull requests that ${section("labelling-agent-assisted-pull-requests", "an agent assisted")}, and each one's expected ${section("labelling-the-review-size", "review size")}.</p>
+<p>Approves a pull request ${section("approving-on-a-maintainers-command", "on a maintainer's command")}, or ${section("approving-on-codexs-code-review", "when Codex's code review has no findings")}. Requests changes while a description does not ${section("reviewing-agent-disclosures", "disclose the coding agents")} that its commits do, or while a pull request leaves one of ${section("reviewing-the-bots-configuration-files", "the bot's configuration files")} invalid. Labels the pull requests that ${section("labelling-agent-assisted-pull-requests", "an agent assisted")}, and each one's expected ${section("labelling-the-review-size", "review size")}.</p>
 <h3>Issues</h3>
 <p>Fills in the ${section("issue-metadata", "type, fields, labels, and milestone")} that an issue lacks. Moves a parent issue to In progress ${section("starting-parent-issues", "once a sub-issue is started")}, and closes it ${section("closing-completed-issues", "once all of them are closed")}. Takes the ${section("clearing-waiting-for-release", "<code>waiting-for-release</code> label")} off an issue once a release carries what it waited for.</p>
 <h3>Scheduled upkeep</h3>
@@ -133,7 +133,7 @@ ${MARK.replace("<svg ", '<svg aria-hidden="true" ')}
 </section>
 <section aria-labelledby="use">
 <h2 id="use">What you can use</h2>
-<p>A repository that the bot maintains turns on two of its jobs with a file of its own. Each file has a JSON Schema, with which an editor completes and checks it.</p>
+<p>A repository that the bot maintains turns on two of its jobs with a file of its own. Each file has a JSON Schema, with which an editor completes and checks it, and the bot reviews a pull request that changes one.</p>
 <h3><code>${REGENERATION_CONFIG_PATH}</code></h3>
 <p>How to regenerate the generated output when Renovate updates a generator. See ${section("generated-output", "how to write the regeneration file")} and ${link(REGENERATION_CONFIG_SCHEMA_URL, "the regeneration schema")}.</p>
 <h3><code>${REVIEW_SIZE_CONFIG_PATH}</code></h3>

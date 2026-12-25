@@ -6,15 +6,19 @@ import {
   summarizeApproveOnCodexReviewResult,
 } from "#jobs/approve-on-codex-review.ts";
 import {
+  commentOnUnknownConfigFiles,
+  summarizeCommentOnUnknownConfigFilesResult,
+} from "#jobs/comment-on-unknown-config-files.ts";
+import {
   labelAgentAssistedPullRequest,
   summarizeLabelAgentAssistedPullRequestResult,
 } from "#jobs/label-agent-assisted-pull-request.ts";
-import { readAgentAssistedPullRequest } from "#jobs/read-agent-assisted-pull-request.ts";
-import type { AgentAssistedPullRequest } from "#jobs/read-agent-assisted-pull-request.ts";
+import { readReviewedPullRequest } from "#jobs/read-reviewed-pull-request.ts";
+import type { ReviewedPullRequest } from "#jobs/read-reviewed-pull-request.ts";
 import {
-  reviewAgentDisclosures,
-  summarizeReviewAgentDisclosuresResult,
-} from "#jobs/review-agent-disclosures.ts";
+  requestChanges,
+  summarizeRequestChangesResult,
+} from "#jobs/request-changes.ts";
 import { loggableFailure, withFields } from "#runtime/log.ts";
 import type { LogFields } from "#runtime/log.ts";
 import { readSettings } from "#runtime/settings.ts";
@@ -49,30 +53,34 @@ const isReviewed = ({
 
 export interface AgentAssistedPullRequestHandlerOptions {
   approve: typeof approveOnCodexReview;
+  comment: typeof commentOnUnknownConfigFiles;
   label: typeof labelAgentAssistedPullRequest;
-  read: typeof readAgentAssistedPullRequest;
-  review: typeof reviewAgentDisclosures;
+  read: typeof readReviewedPullRequest;
+  review: typeof requestChanges;
   /** Reads the settings for each delivery. */
   readSettings: typeof readSettings;
 }
 
 /**
- * The handler for the pull requests whose commits disclose an agent, by event
- * name. It labels one `ai-assisted`, and takes the label off when its commits
- * no longer disclose an agent. Then it requests changes while the body does
- * not end with the disclosures of the commits. Both jobs decide from one read
- * of the pull request. Last, it looks again at Codex's code review, whose
- * clean result may have waited for the disclosures or for the pull request to
- * leave the draft state; it does so in this handler because the bot has to
- * dismiss its request for changes first. Each job runs whether or not another
- * fails, and the first failure is passed on once they are done. Tests replace
- * the jobs.
+ * The handler that reviews pull requests by fixed rules, by event name. It
+ * labels one whose commits disclose an agent `ai-assisted`, and takes the
+ * label off when they no longer do. Then it requests changes while the body
+ * does not end with the disclosures of the commits, or while the pull request
+ * leaves a file that configures the bot invalid, and names the files under
+ * `.chachamaru/` that the bot does not know in a comment. These jobs decide
+ * from one read of the pull request. Last, it looks again at Codex's code
+ * review, whose clean result may have waited for what the bot requested or for
+ * the pull request to leave the draft state; it does so in this handler
+ * because the bot has to dismiss its request for changes first. Each job runs
+ * whether or not another fails, and the first failure is passed on once they
+ * are done. Tests replace the jobs.
  */
 export const createAgentAssistedPullRequestHandlers = ({
   approve = approveOnCodexReview,
+  comment = commentOnUnknownConfigFiles,
   label = labelAgentAssistedPullRequest,
-  read = readAgentAssistedPullRequest,
-  review = reviewAgentDisclosures,
+  read = readReviewedPullRequest,
+  review = requestChanges,
   readSettings: readCurrentSettings = readSettings,
 }: Partial<AgentAssistedPullRequestHandlerOptions> = {}): Record<
   "pull_request",
@@ -109,7 +117,7 @@ export const createAgentAssistedPullRequestHandlers = ({
         subject: string,
         evaluate: (context: {
           octokit: Octokit;
-          pullRequest: AgentAssistedPullRequest;
+          pullRequest: ReviewedPullRequest;
         }) => Promise<LogFields>
       ) => {
         const jobLog = withFields(log, {
@@ -154,19 +162,33 @@ export const createAgentAssistedPullRequestHandlers = ({
         );
       }
 
-      await run(
-        "review-agent-disclosures",
-        "Agent disclosures",
-        async (context) =>
-          summarizeReviewAgentDisclosuresResult(
-            await review({
-              ...location,
-              ...context,
-              dryRun,
-              reviewer: await app.getBotLogin(),
-            })
-          )
+      await run("request-changes", "Request for changes", async (context) =>
+        summarizeRequestChangesResult(
+          await review({
+            ...location,
+            ...context,
+            dryRun,
+            reviewer: await app.getBotLogin(),
+          })
+        )
       );
+
+      // An edit of the description changes no file.
+      if (payload.action !== "edited") {
+        await run(
+          "comment-on-unknown-config-files",
+          "Unknown configuration files",
+          async (context) =>
+            summarizeCommentOnUnknownConfigFilesResult(
+              await comment({
+                ...location,
+                ...context,
+                botLogin: await app.getBotLogin(),
+                dryRun,
+              })
+            )
+        );
+      }
 
       await run(
         "approve-on-codex-review",

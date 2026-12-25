@@ -7,9 +7,9 @@ import {
   NEW_HEAD,
 } from "./fake-reviewed-pull-request.ts";
 import type { FakeReview } from "./fake-reviewed-pull-request.ts";
-import { readAgentAssistedPullRequest } from "./read-agent-assisted-pull-request.ts";
+import { readReviewedPullRequest } from "./read-reviewed-pull-request.ts";
 import type { AcknowledgeCommand } from "./receive-command.ts";
-import { reviewAgentDisclosures } from "./review-agent-disclosures.ts";
+import { requestChanges } from "./request-changes.ts";
 import {
   summarizeTrimAfterTrailersResult,
   trimAfterTrailers,
@@ -39,10 +39,10 @@ const fakePullRequest = (initialReviews: Partial<FakeReview>[] = []) => {
     acknowledge,
     /** Runs the disclosure review, as the event of an edit does. */
     review: async () =>
-      reviewAgentDisclosures({
+      requestChanges({
         ...location,
         octokit,
-        pullRequest: await readAgentAssistedPullRequest(octokit, location),
+        pullRequest: await readReviewedPullRequest(octokit, location),
         reviewer: BOT,
       }),
     /** Handles a delivery of the comment, by default ykzts's command. */

@@ -6,6 +6,7 @@ import {
   summarizeApproveOnCodexReviewResult,
 } from "./approve-on-codex-review.ts";
 import { approvalCommandMarker } from "./approve-on-command.ts";
+import { CHANGE_REQUEST_MARKER } from "./change-request-grounds.ts";
 import {
   BOT,
   dismissedEvent,
@@ -14,7 +15,6 @@ import {
   NEW_HEAD,
 } from "./fake-reviewed-pull-request.ts";
 import type { FakeReview, FakeThread } from "./fake-reviewed-pull-request.ts";
-import { AGENT_DISCLOSURES_MARKER } from "./review-agent-disclosures.ts";
 
 const DISCLOSURE = "Assisted-by: Claude Code";
 const SUMMARY_URL = "https://github.com/publira/agents/pull/70#issuecomment-60";
@@ -212,7 +212,7 @@ describe(approveOnCodexReview, () => {
 
   it("approves once the disclosures are corrected and its request dismissed", async () => {
     const github = fakePullRequest([
-      { body: AGENT_DISCLOSURES_MARKER, state: "CHANGES_REQUESTED" },
+      { body: CHANGE_REQUEST_MARKER, state: "CHANGES_REQUESTED" },
     ]);
 
     github.pull.messages = [`feat: x\n\n${DISCLOSURE}`];
@@ -229,11 +229,22 @@ describe(approveOnCodexReview, () => {
     expect(github.states()).toStrictEqual(["DISMISSED", "APPROVED"]);
   });
 
+  it("refuses while the pull request leaves a file that configures the bot invalid", async () => {
+    const github = fakePullRequest();
+    github.pull.files = { ".chachamaru/review-size.yml": "weights: 1" };
+
+    await expect(github.run()).resolves.toMatchObject({
+      reason: "it leaves .chachamaru/review-size.yml invalid",
+      status: "skipped",
+    });
+    expect(github.writes).toStrictEqual([]);
+  });
+
   it("approves again after a request for changes took the approval's place", async () => {
     const github = fakePullRequest();
     await github.run();
     github.reviews.push({
-      body: AGENT_DISCLOSURES_MARKER,
+      body: CHANGE_REQUEST_MARKER,
       commit_id: HEAD,
       id: 101,
       state: "DISMISSED",
@@ -446,7 +457,7 @@ describe(approveOnCodexReview, () => {
       // The run itself takes this one back.
       { body: own },
       { body: "Approved as the same update.", state: "DISMISSED" },
-      { body: AGENT_DISCLOSURES_MARKER, state: "DISMISSED" },
+      { body: CHANGE_REQUEST_MARKER, state: "DISMISSED" },
       { state: "DISMISSED", user: { login: "yykamei" } },
       { body: "Approved as the same update." },
     ]);

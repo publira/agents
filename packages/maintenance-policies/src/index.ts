@@ -61,6 +61,22 @@ export {
 } from "./codex-review-threads.ts";
 
 export type {
+  ConfigFileReading,
+  ConfigFilesInput,
+  ConfigFilesVerdict,
+  InvalidConfigFile,
+} from "./config-files.ts";
+
+export {
+  CONFIG_DIRECTORY,
+  CONFIG_FILE_PATHS,
+  evaluateConfigFiles,
+  isConfigFilePath,
+  isUnknownConfigFilePath,
+  MAX_CONFIG_FILE_BYTES,
+} from "./config-files.ts";
+
+export type {
   FeatureBump,
   FeatureBumpsVerdict,
   FeatureReference,
