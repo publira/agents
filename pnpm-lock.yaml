@@ -264,8 +264,8 @@ importers:
         specifier: 7.1.17
         version: 7.1.17(zod@4.6.7)
       eve:
-        specifier: 1.21.0
-        version: 1.21.0(ai@7.1.17(zod@4.6.7))(vite@8.4.2(@types/node@26.6.12)(jiti@2.7.0)(yaml@2.9.1))
+        specifier: 1.23.0
+        version: 1.23.0(ai@7.1.17(zod@4.6.7))(vite@8.4.2(@types/node@26.6.12)(jiti@2.7.0)(yaml@2.9.1))
       zod:
         specifier: 'catalog:'
         version: 4.6.7
@@ -281,7 +281,7 @@ importers:
         version: 7.1.2
       vitest:
         specifier: 'catalog:'
-        version: 5.1.2(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(jiti@2.7.0)(yaml@2.9.1))
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(jiti@2.7.0)(yaml@2.9.1))
 
   packages/devcontainer:
     dependencies:
@@ -306,7 +306,7 @@ importers:
         version: 7.1.2
       vitest:
         specifier: 'catalog:'
-        version: 5.1.2(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(jiti@2.7.0)(yaml@2.9.1))
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(jiti@2.7.0)(yaml@2.9.1))
 
   packages/github:
     dependencies:
@@ -337,7 +337,7 @@ importers:
         version: 7.1.2
       vitest:
         specifier: 'catalog:'
-        version: 5.1.2(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(jiti@2.7.0)(yaml@2.9.1))
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(jiti@2.7.0)(yaml@2.9.1))
 
   packages/maintenance-policies:
     dependencies:
@@ -365,7 +365,7 @@ importers:
         version: 7.1.2
       vitest:
         specifier: 'catalog:'
-        version: 5.1.2(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(jiti@2.7.0)(yaml@2.9.1))
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(jiti@2.7.0)(yaml@2.9.1))
 
   packages/npm-registry:
     dependencies:
@@ -387,7 +387,7 @@ importers:
         version: 7.1.2
       vitest:
         specifier: 'catalog:'
-        version: 5.1.2(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(jiti@2.7.0)(yaml@2.9.1))
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(jiti@2.7.0)(yaml@2.9.1))
 
   packages/pnpm-workspace:
     dependencies:
@@ -412,7 +412,7 @@ importers:
         version: 7.1.2
       vitest:
         specifier: 'catalog:'
-        version: 5.1.2(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(jiti@2.7.0)(yaml@2.9.1))
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(jiti@2.7.0)(yaml@2.9.1))
 
   packages/tsconfig: {}
 
@@ -735,6 +735,10 @@ packages:
   '@octokit/webhooks-methods@6.0.0':
     resolution: {integrity: sha512-MFlzzoDJVw/GcbfzVC1RLR36QqkTLUf79vLVO3D+xn7r0QgxnFoLZgtrzxiQErAjFUOdH6fas2KeQJ1yr/qaXQ==}
     engines: {node: '>= 20'}
+
+  '@opentelemetry/api@1.10.0':
+    resolution: {integrity: sha512-lMkyes8iHrG+mk6WH7X70MdCLI2RS0FwNBY1PyQ8UemaijE2m5mv5A0Niy3HtbYTFrgkUEQjFMXmSAk2hQDuPQ==}
+    engines: {node: '>=8.0.0'}
 
   '@oxc-project/types@0.161.0':
     resolution: {integrity: sha512-9vJdwWhmlmA/bqykS4fdREI7aDvCjoYucXAB8ARsIZWFLx/1NeNXhTPgQab6ZuDp99exJXBlY1mY/oJf7rXYqg==}
@@ -2126,16 +2130,15 @@ packages:
     resolution: {integrity: sha512-kVscqXk4OCp68SZ0dkgEKVi6/8ij300KBWTJq32P/dYeWTSwK41WyTxalN1eRmA5Z9UU/LX9D7FWSmV9SAYx6g==}
     engines: {node: '>=0.10.0'}
 
-  eve@1.21.0:
-    resolution: {integrity: sha512-n/ndoU5467zg55NsCx8N4HGAnacMR0T45HhJ3ukC9/Ja2pCLNC0FSquxxLDEoVbpo4K+GlfkiH9WT3e46p/fCA==}
+  eve@1.23.0:
+    resolution: {integrity: sha512-nikzbPJ9QreWtX/+lKzRqfufNWX9TqS3KarPm9aVNWrSceQeRw2dhwPyldiLHaYY9YoVh6jwREXSjQnXXy/5Cg==}
     engines: {node: '>=24'}
     hasBin: true
     peerDependencies:
       '@linqapp/sdk': ^0.47.1
       '@nuxt/kit': ^4.0.0
       '@nuxt/schema': ^4.0.0
-      '@opentelemetry/api': ^1.0.0
-      '@workflow/world-postgres': '>=5.5.0 <5.9.0'
+      '@workflow/world-postgres': '>=5.5.0 <5.10.0'
       ai: ^7.1.4
       braintrust: ^3.0.0
       chat: ^4.42.0
@@ -2153,8 +2156,6 @@ packages:
       '@nuxt/kit':
         optional: true
       '@nuxt/schema':
-        optional: true
-      '@opentelemetry/api':
         optional: true
       '@workflow/world-postgres':
         optional: true
@@ -4157,6 +4158,8 @@ snapshots:
 
   '@octokit/webhooks-methods@6.0.0': {}
 
+  '@opentelemetry/api@1.10.0': {}
+
   '@oxc-project/types@0.161.0': {}
 
   '@oxc-project/types@0.163.0': {}
@@ -5382,11 +5385,13 @@ snapshots:
 
   esutils@2.0.3: {}
 
-  eve@1.21.0(ai@7.1.17(zod@4.6.7))(vite@8.4.2(@types/node@26.6.12)(jiti@2.7.0)(yaml@2.9.1)):
+  eve@1.23.0(ai@7.1.17(zod@4.6.7))(vite@8.4.2(@types/node@26.6.12)(jiti@2.7.0)(yaml@2.9.1)):
     dependencies:
+      '@opentelemetry/api': 1.10.0
       ai: 7.1.17(zod@4.6.7)
       nitro: 3.0.261103-rc
       rolldown: 1.5.1
+      zod: 4.6.7
     optionalDependencies:
       vite: 8.4.2(@types/node@26.6.12)(jiti@2.7.0)(yaml@2.9.1)
 
@@ -6757,7 +6762,7 @@ snapshots:
       napi-windows-process-start-time: 0.1.0
       yaml: 2.9.1
 
-  vitest@5.1.2(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(jiti@2.7.0)(yaml@2.9.1)):
+  vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(jiti@2.7.0)(yaml@2.9.1)):
     dependencies:
       '@types/chai': 5.2.3
       '@vitest/mocker': 5.1.2(vite@8.4.2(@types/node@26.6.12)(jiti@2.7.0)(yaml@2.9.1))
@@ -6774,6 +6779,7 @@ snapshots:
       vite: 8.4.2(@types/node@26.6.12)(jiti@2.7.0)(yaml@2.9.1)
       why-is-node-running: 3.2.1
     optionalDependencies:
+      '@opentelemetry/api': 1.10.0
       '@types/node': 26.6.12
     transitivePeerDependencies:
       - msw
