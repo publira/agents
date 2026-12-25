@@ -5,7 +5,7 @@ import {
 import { readSettings } from "#runtime/settings.ts";
 
 import { createPullRequestCommandHandler } from "./pull-request-command.ts";
-import type { WebhookHandler } from "./receive-webhook.ts";
+import type { SelectiveWebhookHandler } from "./receive-webhook.ts";
 
 export interface TrimCommandHandlerOptions {
   trim: typeof trimAfterTrailers;
@@ -23,7 +23,7 @@ export const createTrimCommandHandlers = ({
   readSettings: read = readSettings,
 }: Partial<TrimCommandHandlerOptions> = {}): Record<
   "issue_comment",
-  WebhookHandler
+  SelectiveWebhookHandler
 > => ({
   issue_comment: createPullRequestCommandHandler({
     command: "trim-after-trailers",

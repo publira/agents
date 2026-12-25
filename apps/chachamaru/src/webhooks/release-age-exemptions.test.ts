@@ -119,14 +119,16 @@ describe(createReleaseAgeExemptionHandlers, () => {
     expect(approve).not.toHaveBeenCalled();
   });
 
-  it("logs a job that threw", async () => {
+  it("logs a job that threw, and passes the failure on", async () => {
     const { context, handlers, log } = setup({
       approve: vi.fn<typeof approveReleaseAgeExemption>(() =>
         Promise.reject(new Error("Server Error"))
       ),
     });
 
-    await handlers.issue_comment(delivery(), context);
+    await expect(handlers.issue_comment(delivery(), context)).rejects.toThrow(
+      "Server Error"
+    );
 
     expect(log).toHaveBeenCalledWith(
       "error",

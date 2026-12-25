@@ -93,14 +93,16 @@ describe(createReviewSizeLabelHandlers, () => {
     }
   );
 
-  it("logs a failure", async () => {
+  it("logs a failure, and passes it on", async () => {
     const { context, handlers } = setup(
       vi.fn<typeof labelReviewSize>(() =>
         Promise.reject(Object.assign(new Error("Forbidden"), { status: 403 }))
       )
     );
 
-    await handlers.pull_request(delivery("opened"), context);
+    await expect(
+      handlers.pull_request(delivery("opened"), context)
+    ).rejects.toThrow("Forbidden");
 
     expect(context.log).toHaveBeenCalledWith(
       "error",

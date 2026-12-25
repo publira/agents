@@ -7,7 +7,8 @@ import {
 import { loggableFailure, withFields } from "#runtime/log.ts";
 import { readSettings } from "#runtime/settings.ts";
 
-import type { WebhookHandler } from "./receive-webhook.ts";
+import { defineWebhookHandler } from "./receive-webhook.ts";
+import type { SelectiveWebhookHandler } from "./receive-webhook.ts";
 
 const releaseEvent = z.object({
   action: z.string(),
@@ -34,16 +35,17 @@ export interface ReleaseHandlerOptions {
  * The handler that takes `waiting-for-release` off a repository's Issues
  * whose prerequisite a release it published carries, by event name. A
  * prerelease is published too, but leaves the label: a release has to keep
- * working beside the release before it, prereleases aside. Tests replace the
- * job.
+ * working beside the release before it, prereleases aside. A failure of the
+ * job, or of any issue in it, is logged and passed on. Tests replace the job.
  */
 export const createReleaseHandlers = ({
   clear = clearWaitingForReleaseLabels,
   readSettings: read = readSettings,
-}: Partial<ReleaseHandlerOptions> = {}): Record<"release", WebhookHandler> => ({
-  async release(delivery, { app, log }) {
-    const payload = releaseEvent.parse(delivery.payload);
-
+}: Partial<ReleaseHandlerOptions> = {}): Record<
+  "release",
+  SelectiveWebhookHandler
+> => ({
+  release: defineWebhookHandler(releaseEvent, async (payload, { app, log }) => {
     if (payload.action !== "published") {
       return;
     }
@@ -70,6 +72,9 @@ export const createReleaseHandlers = ({
 
       return;
     }
+
+    let evaluated: number;
+    let failed: number;
 
     try {
       const { issues, taggedSha } = await clear({
@@ -100,11 +105,23 @@ export const createReleaseHandlers = ({
         modelInvoked: false,
         taggedSha,
       });
+
+      evaluated = issues.length;
+      failed = issues.filter(({ status }) => status === "failed").length;
     } catch (error) {
       jobLog("error", "Release evaluation failed", {
         ...loggableFailure.safeParse(error).data,
         modelInvoked: false,
       });
+
+      throw error;
     }
-  },
+
+    if (failed > 0) {
+      // The next run leaves the issues that are done as they are.
+      throw new Error(
+        `Waiting-for-release label evaluation failed for ${failed} of ${evaluated} issues`
+      );
+    }
+  }),
 });

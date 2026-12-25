@@ -10,20 +10,27 @@ import { createReleaseHandlers } from "./releases.ts";
 const BOT = "chachamaru-bot[bot]";
 const octokit = createGitHubClient();
 
-const setup = () => {
+type ClearedIssues = Awaited<
+  ReturnType<typeof clearWaitingForReleaseLabels>
+>["issues"];
+
+const CLEARED: ClearedIssues[number] = {
+  comment: { created: true, id: 1099 },
+  issue: 10,
+  labeledAt: "2026-12-13T00:00:00.000Z",
+  status: "cleared",
+};
+
+const FAILED: ClearedIssues[number] = {
+  error: "Forbidden",
+  errorStatus: 403,
+  issue: 9,
+  status: "failed",
+};
+
+const setup = (issues: ClearedIssues = [CLEARED]) => {
   const clear = vi.fn<typeof clearWaitingForReleaseLabels>(() =>
-    Promise.resolve({
-      issues: [
-        {
-          comment: { created: true, id: 1099 },
-          issue: 10,
-          labeledAt: "2026-12-13T00:00:00.000Z",
-          status: "cleared",
-        },
-        { error: "Forbidden", errorStatus: 403, issue: 9, status: "failed" },
-      ],
-      taggedSha: "tagged",
-    })
+    Promise.resolve({ issues, taggedSha: "tagged" })
   );
 
   const app: GitHubApp = {
@@ -98,6 +105,27 @@ describe("release", () => {
       })
     );
     expect(context.log).toHaveBeenCalledWith(
+      "info",
+      "Release evaluated",
+      expect.objectContaining({ issues: 1 })
+    );
+  });
+
+  it("logs an issue that failed beside the others, and passes the failure on", async () => {
+    const { context, handlers } = setup([CLEARED, FAILED]);
+
+    await expect(
+      handlers.release(delivery("published"), context)
+    ).rejects.toThrow(
+      "Waiting-for-release label evaluation failed for 1 of 2 issues"
+    );
+
+    expect(context.log).toHaveBeenCalledWith(
+      "info",
+      "Waiting-for-release label evaluated",
+      expect.objectContaining({ issue: 10, status: "cleared" })
+    );
+    expect(context.log).toHaveBeenCalledWith(
       "error",
       "Waiting-for-release label evaluation failed",
       expect.objectContaining({ errorStatus: 403, issue: 9, status: "failed" })
@@ -139,13 +167,15 @@ describe("release", () => {
     );
   });
 
-  it("logs a failed evaluation", async () => {
+  it("logs a failed evaluation, and passes the failure on", async () => {
     const { clear, context, handlers } = setup();
     clear.mockRejectedValue(
       Object.assign(new Error("Not Found"), { status: 404 })
     );
 
-    await handlers.release(delivery("published"), context);
+    await expect(
+      handlers.release(delivery("published"), context)
+    ).rejects.toMatchObject({ message: "Not Found", status: 404 });
 
     expect(context.log).toHaveBeenCalledWith(
       "error",

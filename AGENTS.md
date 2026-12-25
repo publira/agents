@@ -34,7 +34,7 @@ A module imports one in another directory of its package through a subpath impor
 
 Each package has its own `tsconfig.json`, extending `@publira/tsconfig/library.json`, its own `tsdown.config.ts`, and its own `vitest.config.ts`. Versions that several packages share, such as `typescript`, `tsdown`, `vitest`, `zod`, and `@types/node`, live in the `catalog` of `pnpm-workspace.yaml`; a dependency that one package uses is pinned in that package's `package.json`.
 
-The clients of `@publira/github` time out every request and try a failed read again after a server error, a rate limit, or a failed connection (`request-policy.ts`), as `@publira/npm-registry` does for the registry. They never retry a write, which may have been applied before it failed; a job's next run takes it up instead. Do not add retries around them. The clients log no request of their own, so a 404 that a reader answers with `undefined` leaves no `error` line; a job logs the failures it does not handle, with its own fields.
+The clients of `@publira/github` time out every request and try a failed read again after a server error, a rate limit, or a failed connection (`request-policy.ts`), as `@publira/npm-registry` does for the registry. They never retry a write, which may have been applied before it failed; a job's next run takes it up instead. Do not add retries around them. What runs a job again later, as the workflow of a webhook delivery does, reads how long GitHub asks it to wait with `getRequestedWait`. The clients log no request of their own, so a 404 that a reader answers with `undefined` leaves no `error` line; a job logs the failures it does not handle, with its own fields.
 
 ## Toolchain
 

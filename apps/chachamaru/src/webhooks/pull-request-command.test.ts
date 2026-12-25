@@ -140,7 +140,7 @@ describe("the acknowledgement of a command", () => {
       },
     });
 
-    await github.deliver(APPROVE);
+    await expect(github.deliver(APPROVE)).rejects.toThrow("Server Error");
 
     expect(github.writes).toStrictEqual([REACTION]);
     expect(github.log).toHaveBeenCalledWith(

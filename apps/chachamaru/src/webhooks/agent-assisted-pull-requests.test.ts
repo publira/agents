@@ -233,14 +233,17 @@ describe(createAgentAssistedPullRequestHandlers, () => {
     );
   });
 
-  it("logs a failed label and still reviews", async () => {
-    const { context, handlers, review } = setup({
+  it("logs a failed label, still reviews, and passes the failure on", async () => {
+    const { approve, context, handlers, review } = setup({
       label: vi.fn<typeof labelAgentAssistedPullRequest>(forbidden),
     });
 
-    await handlers.pull_request(delivery("synchronize"), context);
+    await expect(
+      handlers.pull_request(delivery("synchronize"), context)
+    ).rejects.toMatchObject({ message: "Forbidden", status: 403 });
 
     expect(review).toHaveBeenCalledOnce();
+    expect(approve).toHaveBeenCalledOnce();
     expect(context.log).toHaveBeenCalledWith(
       "error",
       "Agent assistance label evaluation failed",
@@ -311,7 +314,9 @@ describe(createAgentAssistedPullRequestHandlers, () => {
       read: vi.fn<typeof readAgentAssistedPullRequest>(forbidden),
     });
 
-    await handlers.pull_request(delivery("opened"), context);
+    await expect(
+      handlers.pull_request(delivery("opened"), context)
+    ).rejects.toThrow("Forbidden");
 
     expect(read).toHaveBeenCalledOnce();
     expect(context.log.mock.calls.map(([, message]) => message)).toStrictEqual([

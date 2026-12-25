@@ -12,7 +12,8 @@ import type { LogFields } from "#runtime/log.ts";
 import type { readSettings } from "#runtime/settings.ts";
 
 import { createCommandAcknowledgement } from "./command-acknowledgement.ts";
-import type { WebhookHandler } from "./receive-webhook.ts";
+import { defineWebhookHandler } from "./receive-webhook.ts";
+import type { SelectiveWebhookHandler } from "./receive-webhook.ts";
 
 const issueCommentEvent = z.object({
   action: z.string(),
@@ -27,7 +28,7 @@ const issueCommentEvent = z.object({
   issue: z.object({
     number: z.number(),
     // Only a pull request's comments carry it.
-    pull_request: z.looseObject({}).optional(),
+    pull_request: z.object({}).optional(),
   }),
   repository: z.object({
     name: z.string(),
@@ -59,18 +60,17 @@ export interface PullRequestCommandOptions {
 /**
  * The handler of `issue_comment` that takes a new comment on any pull request
  * as a maintainer's command. A comment that is not the command is dropped
- * without a line in the log; the job decides whether the command counts.
+ * without a line in the log; the job decides whether the command counts. A
+ * failure of the job is logged and passed on.
  */
-export const createPullRequestCommandHandler =
-  ({
-    command,
-    job,
-    subject,
-    run,
-    readSettings: read,
-  }: PullRequestCommandOptions): WebhookHandler =>
-  async (delivery, { app, log }) => {
-    const payload = issueCommentEvent.parse(delivery.payload);
+export const createPullRequestCommandHandler = ({
+  command,
+  job,
+  subject,
+  run,
+  readSettings: read,
+}: PullRequestCommandOptions): SelectiveWebhookHandler =>
+  defineWebhookHandler(issueCommentEvent, async (payload, { app, log }) => {
     const { comment, issue } = payload;
 
     if (
@@ -143,5 +143,7 @@ export const createPullRequestCommandHandler =
         ...loggableFailure.safeParse(error).data,
         modelInvoked: false,
       });
+
+      throw error;
     }
-  };
+  });

@@ -5,7 +5,7 @@ import {
 import { readSettings } from "#runtime/settings.ts";
 
 import { createPullRequestCommandHandler } from "./pull-request-command.ts";
-import type { WebhookHandler } from "./receive-webhook.ts";
+import type { SelectiveWebhookHandler } from "./receive-webhook.ts";
 
 export interface ApprovalCommandHandlerOptions {
   approve: typeof approveOnCommand;
@@ -22,7 +22,7 @@ export const createApprovalCommandHandlers = ({
   readSettings: read = readSettings,
 }: Partial<ApprovalCommandHandlerOptions> = {}): Record<
   "issue_comment",
-  WebhookHandler
+  SelectiveWebhookHandler
 > => ({
   issue_comment: createPullRequestCommandHandler({
     command: "approve",
