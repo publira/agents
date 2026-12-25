@@ -35,7 +35,23 @@ const RATE_LIMITED = new Set([403, 429]);
 // A longer wait fails the request; the next run tries it again.
 const MAX_WAIT_MS = 10_000;
 
-const failure = z.object({
+/**
+ * What a failed request tells about when to send it again: its status and
+ * the headers GitHub names a wait in.
+ */
+export interface RequestFailure {
+  response?: {
+    headers: {
+      "retry-after"?: number;
+      "x-ratelimit-remaining"?: number;
+      "x-ratelimit-reset"?: number;
+    };
+  };
+  status: number;
+}
+
+/** Reads a thrown error as a failed request, if it is one. */
+export const requestFailure: z.ZodType<RequestFailure> = z.object({
   response: z
     .object({
       headers: z.looseObject({
@@ -48,15 +64,13 @@ const failure = z.object({
   status: z.number(),
 });
 
-type Failure = z.infer<typeof failure>;
-
 /**
  * How long GitHub asks a rate-limited request to wait: `retry-after`, or
  * until the primary limit resets once it ran out. Without either, GitHub asks
  * for at least a minute, and a 403 is not a rate limit at all.
  */
 const rateLimitWait = (
-  headers: NonNullable<Failure["response"]>["headers"] | undefined,
+  headers: NonNullable<RequestFailure["response"]>["headers"] | undefined,
   now: number
 ): number | undefined => {
   if (headers?.["retry-after"] !== undefined) {
@@ -71,9 +85,23 @@ const rateLimitWait = (
   }
 };
 
+/**
+ * How long GitHub asks to wait before a failed request is sent again, in
+ * milliseconds: what a rate limit or a server error names, or `undefined`
+ * when the failure names no wait. A caller that can wait longer than the
+ * clients do, such as one that runs a job again later, reads it to know when.
+ */
+export const getRequestedWait = (
+  failed: RequestFailure,
+  now: number = Date.now()
+): number | undefined =>
+  RATE_LIMITED.has(failed.status) || SERVER_ERRORS.has(failed.status)
+    ? rateLimitWait(failed.response?.headers, now)
+    : undefined;
+
 /** How long to wait before trying again, or `undefined` not to. */
 const retryWait = (
-  failed: Failure | undefined,
+  failed: RequestFailure | undefined,
   delay: number,
   now: number
 ): number | undefined => {
@@ -133,7 +161,7 @@ export const applyRequestPolicy = (
         const wait =
           retry < retries && RETRIED_METHODS.has(options.method)
             ? retryWait(
-                failure.safeParse(error).data,
+                requestFailure.safeParse(error).data,
                 retryDelay * 2 ** retry,
                 Date.now()
               )

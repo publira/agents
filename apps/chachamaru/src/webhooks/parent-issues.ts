@@ -15,7 +15,11 @@ import { loggableFailure, withFields } from "#runtime/log.ts";
 import type { LogFields } from "#runtime/log.ts";
 import { readSettings } from "#runtime/settings.ts";
 
-import type { WebhookHandler } from "./receive-webhook.ts";
+import { defineWebhookHandler } from "./receive-webhook.ts";
+import type {
+  SelectiveWebhookHandler,
+  WebhookContext,
+} from "./receive-webhook.ts";
 
 const repository = z.object({
   name: z.string(),
@@ -68,7 +72,7 @@ export interface ParentIssueHandlerOptions {
 interface ParentIssueJob {
   name: string;
   run: (options: {
-    app: Parameters<WebhookHandler>[1]["app"];
+    app: WebhookContext["app"];
     octokit: Octokit;
     parent: IssueLocation;
     dryRun: boolean;
@@ -87,7 +91,7 @@ interface ParentIssueJob {
  * - `sub_issues` evaluates a parent whose sub-issue was removed, which may
  *   have been the last one open, and one that got a sub-issue already started.
  *
- * Tests replace the jobs.
+ * A failure of a job is logged and passed on. Tests replace the jobs.
  */
 export const createParentIssueHandlers = ({
   close = closeCompletedParentIssue,
@@ -95,7 +99,7 @@ export const createParentIssueHandlers = ({
   readSettings: read = readSettings,
 }: Partial<ParentIssueHandlerOptions> = {}): Record<
   "issues" | "sub_issues",
-  WebhookHandler
+  SelectiveWebhookHandler
 > => {
   const closeJob: ParentIssueJob = {
     name: "close-completed-parent-issue",
@@ -180,7 +184,7 @@ export const createParentIssueHandlers = ({
       parent: IssueLocation;
       subIssue: IssueLocation;
     },
-    { app, log }: Parameters<WebhookHandler>[1]
+    { app, log }: WebhookContext
   ) => {
     const jobLog = withFields(log, {
       dryRun,
@@ -229,13 +233,13 @@ export const createParentIssueHandlers = ({
         "Parent issue evaluation failed",
         loggableFailure.safeParse(error).data
       );
+
+      throw error;
     }
   };
 
   return {
-    async issues(delivery, context) {
-      const payload = issuesEvent.parse(delivery.payload);
-
+    issues: defineWebhookHandler(issuesEvent, async (payload, context) => {
       const job = issuesJob(payload);
 
       if (job === undefined) {
@@ -265,37 +269,38 @@ export const createParentIssueHandlers = ({
         },
         context
       );
-    },
+    }),
 
-    async sub_issues(delivery, context) {
-      const payload = subIssuesEvent.parse(delivery.payload);
+    sub_issues: defineWebhookHandler(
+      subIssuesEvent,
+      async (payload, context) => {
+        const job = subIssuesJob(payload);
 
-      const job = subIssuesJob(payload);
+        if (job === undefined) {
+          return;
+        }
 
-      if (job === undefined) {
-        return;
+        const { dryRun } = read(context.log);
+        const parent = issueLocationOf(payload.parent_issue);
+
+        await evaluate(
+          job,
+          {
+            deliveredTo:
+              payload.repository === undefined
+                ? parent
+                : {
+                    owner: payload.repository.owner.login,
+                    repo: payload.repository.name,
+                  },
+            installationId: payload.installation.id,
+            subIssue: issueLocationOf(payload.sub_issue),
+            dryRun,
+            parent,
+          },
+          context
+        );
       }
-
-      const { dryRun } = read(context.log);
-      const parent = issueLocationOf(payload.parent_issue);
-
-      await evaluate(
-        job,
-        {
-          deliveredTo:
-            payload.repository === undefined
-              ? parent
-              : {
-                  owner: payload.repository.owner.login,
-                  repo: payload.repository.name,
-                },
-          installationId: payload.installation.id,
-          subIssue: issueLocationOf(payload.sub_issue),
-          dryRun,
-          parent,
-        },
-        context
-      );
-    },
+    ),
   };
 };

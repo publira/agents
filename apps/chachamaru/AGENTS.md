@@ -11,7 +11,7 @@ Where a module goes depends on what it needs:
 - `packages/*` of the workspace: what needs neither the app nor eve, which is access to GitHub and the registries, and the policies, which are pure functions.
 - `src/`: what the bot does, as functions that get their clients, sandbox, and session record as arguments. It never imports from `agent/`, so its tests need no running eve session.
 - `agent/`: the files eve finds by their place, which connect `src/` to eve and hold no decision of a job.
-- `agent/lib/`: what several of those files share about an eve session, such as its state, what it is for, and how it starts. eve does not discover anything there. Each job that runs in sessions has a directory of its own, such as `agent/lib/lint-fix/`, and only what several jobs share sits in `agent/lib/` itself.
+- `agent/lib/`: what several of those files share about an eve session, such as its state, what it is for, and how it starts, and the workflow of a webhook delivery. eve does not discover anything there. Each job that runs in sessions has a directory of its own, such as `agent/lib/lint-fix/`, and only what several jobs share sits in `agent/lib/` itself.
 
 The rest of `src/` is grouped by what a module works with, and nothing sits in `src/` itself:
 
@@ -169,6 +169,14 @@ The endpoint's caller can name any repository. Answer the same `404` for one tha
 
 ### Webhooks
 
-GitHub delivers the App's events to `POST /github/webhooks` (`agent/channels/github-webhooks.ts`). The route verifies the signature, answers at once, and runs the handler for the event, from `src/webhooks/handlers.ts`, in the background. Subscribe the App to an event only once it has a handler.
+GitHub delivers the App's events to `POST /github/webhooks` (`agent/channels/github-webhooks.ts`). The route verifies the signature, starts a workflow (`agent/lib/webhook-delivery.ts`) that runs the event's handlers from `createWebhookStepHandlers` (`src/webhooks/handlers.ts`), each as a step of its own, and answers once the workflow is started. Subscribe the App to an event only once it has a handler.
 
-GitHub can deliver an event twice, and a failed delivery can be redelivered, and the bot has no database to remember deliveries in. A handler, like a scheduled job, therefore checks what is already in place before it writes: write through `commitToBranch`, `ensurePullRequest`, and `ensureReview` from `@publira/github`, which leave a change that is already there as it is.
+eve makes another attempt at a step that failed, or that its function's end cut off, and leaves the other steps alone. A handler therefore logs a failure of its job and then throws it: one that only logs it is never tried again. `runWebhookStep` (`src/webhooks/run-webhook-step.ts`) decides whether another attempt follows and after how long, since eve's own wait is a second; keep that decision there, and the workflow module to what needs eve. An attempt runs the whole handler again, which checks what is in place, so the clients still never retry a write.
+
+A step's arguments are stored with the workflow run, for private repositories too. Make a handler with `defineWebhookHandler` from the schema of what it reads of the payload: the route starts the workflow with that and nothing else, and the step parses it again, so the schema has to accept what it returns. Keep a schema to what the handler uses, and never add a title, a description, or a body that it does not need.
+
+A step has nothing of the request, so it creates the App's client itself and cannot reach the channel. A handler that starts a session belongs in `createSessionWebhookHandlers` instead, which the route runs in the function of the request, after the answer, and which nothing tries again: give its job a sweep, as the Renovate updates have.
+
+eve accepts `"use workflow"` and `"use step"` only in a function declaration, in a module the route imports, and never in the channel's file. `eve dev` cannot start a workflow function, so the route runs every handler in the background there; test a change to the workflow with `eve build` and `eve start`.
+
+GitHub can deliver an event twice, a failed delivery can be redelivered, a step is tried again, and the bot has no database to remember deliveries in. A handler, like a scheduled job, therefore checks what is already in place before it writes: write through `commitToBranch`, `ensurePullRequest`, and `ensureReview` from `@publira/github`, which leave a change that is already there as it is.

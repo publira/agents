@@ -238,16 +238,18 @@ describe("issues", () => {
     expect(close).not.toHaveBeenCalled();
   });
 
-  it("logs a failed evaluation", async () => {
+  it("logs a failed evaluation, and passes the failure on", async () => {
     const { close, context, handlers } = setup();
     close.mockRejectedValue(
       Object.assign(new Error("Server Error"), { status: 500 })
     );
 
-    await handlers.issues(
-      delivery("issues", { action: "closed", issue: issue("agents", 52) }),
-      context
-    );
+    await expect(
+      handlers.issues(
+        delivery("issues", { action: "closed", issue: issue("agents", 52) }),
+        context
+      )
+    ).rejects.toMatchObject({ message: "Server Error", status: 500 });
 
     expect(context.log).toHaveBeenCalledWith(
       "error",

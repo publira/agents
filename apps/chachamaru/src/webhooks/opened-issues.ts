@@ -9,7 +9,8 @@ import type { IssueClassifier } from "#jobs/complete-issue-metadata.ts";
 import { loggableFailure, withFields } from "#runtime/log.ts";
 import { readSettings } from "#runtime/settings.ts";
 
-import type { WebhookHandler } from "./receive-webhook.ts";
+import { defineWebhookHandler } from "./receive-webhook.ts";
+import type { SelectiveWebhookHandler } from "./receive-webhook.ts";
 
 const issuesEvent = z.object({
   action: z.string(),
@@ -31,8 +32,9 @@ export interface OpenedIssueHandlerOptions {
 /**
  * The handler that completes the metadata of an issue once it is opened, by
  * event name. An issue transferred into a repository is opened there too.
- * The reconciliation takes up a delivery that is missed or fails. Tests
- * replace the job.
+ * A failure of the job is logged and passed on; the reconciliation takes up
+ * a delivery that is missed, and an issue whose metadata stayed incomplete.
+ * Tests replace the job.
  */
 export const createOpenedIssueHandlers = ({
   classifier = createModelIssueClassifier(),
@@ -40,11 +42,9 @@ export const createOpenedIssueHandlers = ({
   readSettings: read = readSettings,
 }: Partial<OpenedIssueHandlerOptions> = {}): Record<
   "issues",
-  WebhookHandler
+  SelectiveWebhookHandler
 > => ({
-  async issues(delivery, { app, log }) {
-    const payload = issuesEvent.parse(delivery.payload);
-
+  issues: defineWebhookHandler(issuesEvent, async (payload, { app, log }) => {
     if (payload.action !== "opened") {
       return;
     }
@@ -81,6 +81,8 @@ export const createOpenedIssueHandlers = ({
         "Issue metadata completion failed",
         loggableFailure.safeParse(error).data
       );
+
+      throw error;
     }
-  },
+  }),
 });

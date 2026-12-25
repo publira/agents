@@ -158,9 +158,13 @@ export type { RepositoryPermissionLocation } from "./repository-permission.ts";
 
 export { getRepositoryPermission } from "./repository-permission.ts";
 
-export type { RequestPolicy } from "./request-policy.ts";
+export type { RequestFailure, RequestPolicy } from "./request-policy.ts";
 
-export { DEFAULT_REQUEST_POLICY } from "./request-policy.ts";
+export {
+  DEFAULT_REQUEST_POLICY,
+  getRequestedWait,
+  requestFailure,
+} from "./request-policy.ts";
 
 export type { RepositoryReadTokenOptions } from "./read-token.ts";
 

@@ -7,7 +7,8 @@ import {
 import { loggableFailure, withFields } from "#runtime/log.ts";
 import { readSettings } from "#runtime/settings.ts";
 
-import type { WebhookHandler } from "./receive-webhook.ts";
+import { defineWebhookHandler } from "./receive-webhook.ts";
+import type { SelectiveWebhookHandler } from "./receive-webhook.ts";
 
 const pullRequestEvent = z.object({
   action: z.string(),
@@ -32,57 +33,63 @@ export interface ReviewSizeLabelHandlerOptions {
 
 /**
  * The handler that labels a pull request with its expected review size once
- * it asks for a review, by event name. Tests replace the job.
+ * it asks for a review, by event name. A failure of the job is logged and
+ * passed on. Tests replace the job.
  */
 export const createReviewSizeLabelHandlers = ({
   label = labelReviewSize,
   readSettings: readCurrentSettings = readSettings,
 }: Partial<ReviewSizeLabelHandlerOptions> = {}): Record<
   "pull_request",
-  WebhookHandler
+  SelectiveWebhookHandler
 > => ({
-  async pull_request(delivery, { app, log }) {
-    const { action, installation, pull_request, repository } =
-      pullRequestEvent.parse(delivery.payload);
+  pull_request: defineWebhookHandler(
+    pullRequestEvent,
+    async (
+      { action, installation, pull_request, repository },
+      { app, log }
+    ) => {
+      if (!REVIEW_REQUESTING_ACTIONS.has(action)) {
+        return;
+      }
 
-    if (!REVIEW_REQUESTING_ACTIONS.has(action)) {
-      return;
-    }
+      const { dryRun } = readCurrentSettings(log);
 
-    const { dryRun } = readCurrentSettings(log);
+      const location = {
+        owner: repository.owner.login,
+        pullNumber: pull_request.number,
+        repo: repository.name,
+      };
 
-    const location = {
-      owner: repository.owner.login,
-      pullNumber: pull_request.number,
-      repo: repository.name,
-    };
-
-    const jobLog = withFields(log, {
-      dryRun,
-      installation: installation.id,
-      job: "label-review-size",
-      owner: location.owner,
-      pullRequest: location.pullNumber,
-      repo: location.repo,
-    });
-
-    try {
-      const result = await label({
-        ...location,
+      const jobLog = withFields(log, {
         dryRun,
-        octokit: await app.getInstallationOctokit(installation.id),
+        installation: installation.id,
+        job: "label-review-size",
+        owner: location.owner,
+        pullRequest: location.pullNumber,
+        repo: location.repo,
       });
 
-      jobLog(
-        "info",
-        "Review size label evaluated",
-        summarizeLabelReviewSizeResult(result)
-      );
-    } catch (error) {
-      jobLog("error", "Review size label evaluation failed", {
-        ...loggableFailure.safeParse(error).data,
-        modelInvoked: false,
-      });
+      try {
+        const result = await label({
+          ...location,
+          dryRun,
+          octokit: await app.getInstallationOctokit(installation.id),
+        });
+
+        jobLog(
+          "info",
+          "Review size label evaluated",
+          summarizeLabelReviewSizeResult(result)
+        );
+      } catch (error) {
+        jobLog("error", "Review size label evaluation failed", {
+          ...loggableFailure.safeParse(error).data,
+          modelInvoked: false,
+        });
+
+        throw error;
+      }
     }
-  },
+  ),
 });

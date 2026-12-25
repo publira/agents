@@ -19,12 +19,14 @@ import { loggableFailure, withFields } from "#runtime/log.ts";
 import type { LogFields } from "#runtime/log.ts";
 import { readSettings } from "#runtime/settings.ts";
 
-import type { WebhookHandler } from "./receive-webhook.ts";
+import { defineWebhookHandler } from "./receive-webhook.ts";
+import type { SelectiveWebhookHandler } from "./receive-webhook.ts";
 
 const pullRequestEvent = z.object({
   action: z.string(),
-  // Only on `edited`: what the edit changed.
-  changes: z.object({ body: z.unknown().optional() }).optional(),
+  // Only on `edited`: what the edit changed. Whether the body is among it is
+  // all the handler reads, so the earlier body it holds is dropped.
+  changes: z.object({ body: z.object({}).optional() }).optional(),
   installation: z.object({ id: z.number() }),
   pull_request: z.object({ number: z.number() }),
   repository: z.object({
@@ -63,7 +65,8 @@ export interface AgentAssistedPullRequestHandlerOptions {
  * clean result may have waited for the disclosures or for the pull request to
  * leave the draft state; it does so in this handler because the bot has to
  * dismiss its request for changes first. Each job runs whether or not another
- * fails. Tests replace the jobs.
+ * fails, and the first failure is passed on once they are done. Tests replace
+ * the jobs.
  */
 export const createAgentAssistedPullRequestHandlers = ({
   approve = approveOnCodexReview,
@@ -73,103 +76,115 @@ export const createAgentAssistedPullRequestHandlers = ({
   readSettings: readCurrentSettings = readSettings,
 }: Partial<AgentAssistedPullRequestHandlerOptions> = {}): Record<
   "pull_request",
-  WebhookHandler
+  SelectiveWebhookHandler
 > => ({
-  async pull_request(delivery, { app, log }) {
-    const payload = pullRequestEvent.parse(delivery.payload);
-
-    if (!isReviewed(payload)) {
-      return;
-    }
-
-    const { dryRun } = readCurrentSettings(log);
-
-    const location = {
-      owner: payload.repository.owner.login,
-      pullNumber: payload.pull_request.number,
-      repo: payload.repository.name,
-    };
-
-    const readShared = async () => {
-      const octokit = await app.getInstallationOctokit(payload.installation.id);
-
-      return { octokit, pullRequest: await read(octokit, location) };
-    };
-
-    let shared: ReturnType<typeof readShared> | undefined;
-
-    const run = async (
-      job: string,
-      subject: string,
-      evaluate: (context: {
-        octokit: Octokit;
-        pullRequest: AgentAssistedPullRequest;
-      }) => Promise<LogFields>
-    ) => {
-      const jobLog = withFields(log, {
-        dryRun,
-        job,
-        installation: payload.installation.id,
-        owner: location.owner,
-        pullRequest: location.pullNumber,
-        repo: location.repo,
-      });
-
-      try {
-        shared ??= readShared();
-        const summary = await evaluate(await shared);
-        // A failure to minimize the dismissed reviews leaves them dismissed,
-        // and one to minimize the dismissed approvals or to resolve Codex's
-        // threads leaves the new approval standing.
-        jobLog(
-          (summary.minimizeError ?? summary.resolveError) === undefined
-            ? "info"
-            : "warn",
-          `${subject} evaluated`,
-          summary
-        );
-      } catch (error) {
-        jobLog("error", `${subject} evaluation failed`, {
-          ...loggableFailure.safeParse(error).data,
-          modelInvoked: false,
-        });
+  pull_request: defineWebhookHandler(
+    pullRequestEvent,
+    async (payload, { app, log }) => {
+      if (!isReviewed(payload)) {
+        return;
       }
-    };
 
-    if (LABELLED_ACTIONS.has(payload.action)) {
+      const { dryRun } = readCurrentSettings(log);
+
+      const location = {
+        owner: payload.repository.owner.login,
+        pullNumber: payload.pull_request.number,
+        repo: payload.repository.name,
+      };
+
+      const readShared = async () => {
+        const octokit = await app.getInstallationOctokit(
+          payload.installation.id
+        );
+
+        return { octokit, pullRequest: await read(octokit, location) };
+      };
+
+      let shared: ReturnType<typeof readShared> | undefined;
+      const failures: unknown[] = [];
+
+      const run = async (
+        job: string,
+        subject: string,
+        evaluate: (context: {
+          octokit: Octokit;
+          pullRequest: AgentAssistedPullRequest;
+        }) => Promise<LogFields>
+      ) => {
+        const jobLog = withFields(log, {
+          dryRun,
+          job,
+          installation: payload.installation.id,
+          owner: location.owner,
+          pullRequest: location.pullNumber,
+          repo: location.repo,
+        });
+
+        try {
+          shared ??= readShared();
+          const summary = await evaluate(await shared);
+          // A failure to minimize the dismissed reviews leaves them dismissed,
+          // and one to minimize the dismissed approvals or to resolve Codex's
+          // threads leaves the new approval standing.
+          jobLog(
+            (summary.minimizeError ?? summary.resolveError) === undefined
+              ? "info"
+              : "warn",
+            `${subject} evaluated`,
+            summary
+          );
+        } catch (error) {
+          jobLog("error", `${subject} evaluation failed`, {
+            ...loggableFailure.safeParse(error).data,
+            modelInvoked: false,
+          });
+          failures.push(error);
+        }
+      };
+
+      if (LABELLED_ACTIONS.has(payload.action)) {
+        await run(
+          "label-agent-assisted-pull-request",
+          "Agent assistance label",
+          async (context) =>
+            summarizeLabelAgentAssistedPullRequestResult(
+              await label({ ...location, ...context, dryRun })
+            )
+        );
+      }
+
       await run(
-        "label-agent-assisted-pull-request",
-        "Agent assistance label",
+        "review-agent-disclosures",
+        "Agent disclosures",
         async (context) =>
-          summarizeLabelAgentAssistedPullRequestResult(
-            await label({ ...location, ...context, dryRun })
+          summarizeReviewAgentDisclosuresResult(
+            await review({
+              ...location,
+              ...context,
+              dryRun,
+              reviewer: await app.getBotLogin(),
+            })
           )
       );
+
+      await run(
+        "approve-on-codex-review",
+        "Codex review",
+        async ({ octokit }) =>
+          summarizeApproveOnCodexReviewResult(
+            await approve({
+              ...location,
+              botLogin: await app.getBotLogin(),
+              dryRun,
+              octokit,
+            })
+          )
+      );
+
+      if (failures.length > 0) {
+        throw failures[0];
+      }
     }
-
-    await run(
-      "review-agent-disclosures",
-      "Agent disclosures",
-      async (context) =>
-        summarizeReviewAgentDisclosuresResult(
-          await review({
-            ...location,
-            ...context,
-            dryRun,
-            reviewer: await app.getBotLogin(),
-          })
-        )
-    );
-
-    await run("approve-on-codex-review", "Codex review", async ({ octokit }) =>
-      summarizeApproveOnCodexReviewResult(
-        await approve({
-          ...location,
-          botLogin: await app.getBotLogin(),
-          dryRun,
-          octokit,
-        })
-      )
-    );
-  },
+  ),
 });

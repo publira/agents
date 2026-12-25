@@ -91,11 +91,11 @@ describe(createOpenedIssueHandlers, () => {
     }
   );
 
-  it("logs a failure", async () => {
+  it("logs a failure, and passes it on", async () => {
     const { complete, deliver, log } = setup();
     complete.mockRejectedValue(new Error("Server Error"));
 
-    await deliver("opened");
+    await expect(deliver("opened")).rejects.toThrow("Server Error");
 
     expect(log).toHaveBeenCalledExactlyOnceWith(
       "error",
