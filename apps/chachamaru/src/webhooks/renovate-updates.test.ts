@@ -5,14 +5,14 @@ import { describe, expect, it, vi } from "vitest";
 import type {
   evaluateRenovateUpdate,
   evaluateRenovateUpdatesEverywhere,
+  IsRegenerating,
   startLintFixAndLog,
+  StartRegeneration,
 } from "#jobs/evaluate-renovate-update.ts";
 import type { StartLintFix } from "#jobs/lint-fix-session.ts";
 import type { Log } from "#runtime/log.ts";
-import type { SandboxRunner } from "#sandbox/runner.ts";
 
 import { createRenovateUpdateHandlers } from "./renovate-updates.ts";
-import type { RenovateUpdateHandlerOptions } from "./renovate-updates.ts";
 
 const BOT = "chachamaru-bot[bot]";
 
@@ -48,12 +48,6 @@ const app: GitHubApp = {
   octokit: createGitHubClient(),
 };
 
-// When the delivery's function is stopped.
-const DEADLINE = Date.UTC(2026, 11, 13);
-
-const sandbox: SandboxRunner = () =>
-  Promise.reject(new Error("The handler does not run it itself"));
-
 const setup = ({ autoMerge = false } = {}) => {
   const evaluate = vi.fn<typeof evaluateRenovateUpdate>(() =>
     Promise.resolve()
@@ -65,19 +59,18 @@ const setup = ({ autoMerge = false } = {}) => {
 
   const fixLint = vi.fn<typeof startLintFixAndLog>(() => Promise.resolve());
 
-  const createSandbox = vi.fn<RenovateUpdateHandlerOptions["createSandbox"]>(
-    () => sandbox
-  );
-
   const startLintFix = vi.fn<StartLintFix>();
+  const startRegeneration = vi.fn<StartRegeneration>();
+  const isRegenerating = vi.fn<IsRegenerating>();
 
   return {
-    createSandbox,
     evaluate,
     evaluateEverywhere,
     fixLint,
+    isRegenerating,
     startLintFix,
-    context: { app, deadline: DEADLINE, log: vi.fn<Log>() },
+    startRegeneration,
+    context: { app, log: vi.fn<Log>() },
     /** The pull requests evaluated one by one. */
     evaluated: () => evaluate.mock.calls.map(([options]) => options.pullNumber),
     /** The pull requests whose lint fix was started. */
@@ -87,11 +80,12 @@ const setup = ({ autoMerge = false } = {}) => {
         dryRun: false,
         renovateAutoMerge: autoMerge,
       }),
-      createSandbox,
       evaluate,
       evaluateEverywhere,
       fixLint,
+      isRegenerating,
       startLintFix,
+      startRegeneration,
     }),
   };
 };
@@ -151,6 +145,7 @@ describe("pull_request", () => {
     const [options] = evaluate.mock.calls[0] ?? [];
 
     expect(options).toMatchObject({
+      installationId: 42,
       owner: "publira",
       repo: "agents",
       reviewer: BOT,
@@ -165,9 +160,9 @@ describe("pull_request", () => {
   });
 
   it.each(["opened", "reopened", "synchronize"])(
-    "regenerates the generated output of a pull request %s",
+    "lets the evaluation of a pull request %s start the regeneration",
     async (action) => {
-      const { context, evaluate, handlers } = setup();
+      const { context, evaluate, handlers, startRegeneration } = setup();
 
       await handlers.pull_request(
         delivery("pull_request", { action, pull_request: pullRequest() }),
@@ -175,16 +170,16 @@ describe("pull_request", () => {
       );
 
       expect(evaluate.mock.calls[0]?.[0].regeneration).toStrictEqual({
-        createReadToken: expect.any(Function),
-        sandbox,
+        start: startRegeneration,
       });
     }
   );
 
   it.each(["edited", "ready_for_review"])(
-    "leaves the generated output of a pull request %s as it is",
+    "only waits for a regeneration of a pull request %s",
     async (action) => {
-      const { context, evaluate, evaluated, handlers } = setup();
+      const { context, evaluate, evaluated, handlers, isRegenerating } =
+        setup();
 
       await handlers.pull_request(
         delivery("pull_request", { action, pull_request: pullRequest() }),
@@ -192,12 +187,15 @@ describe("pull_request", () => {
       );
 
       expect(evaluated()).toStrictEqual([31]);
-      expect(evaluate.mock.calls[0]?.[0].regeneration).toBeUndefined();
+      expect(evaluate.mock.calls[0]?.[0].regeneration).toStrictEqual({
+        isRunning: isRegenerating,
+      });
     }
   );
 
   it("evaluates the open pull requests from the branch of a merged one", async () => {
-    const { context, evaluateEverywhere, evaluated, handlers } = setup();
+    const { context, evaluateEverywhere, evaluated, handlers, isRegenerating } =
+      setup();
 
     await handlers.pull_request(
       delivery("pull_request", {
@@ -210,6 +208,7 @@ describe("pull_request", () => {
     expect(evaluateEverywhere).toHaveBeenCalledWith(
       expect.objectContaining({
         headRef: "renovate/turbo-monorepo",
+        regeneration: { isRunning: isRegenerating },
         settings: expect.objectContaining({ renovateAutoMerge: false }),
       })
     );
@@ -248,7 +247,7 @@ describe("pull_request", () => {
 
 describe("check_suite", () => {
   it("evaluates the pull requests of a suite that passed", async () => {
-    const { context, evaluate, evaluated, handlers } = setup();
+    const { context, evaluate, evaluated, handlers, isRegenerating } = setup();
 
     await handlers.check_suite(
       delivery("check_suite", {
@@ -259,21 +258,16 @@ describe("check_suite", () => {
     );
 
     expect(evaluated()).toStrictEqual([31]);
-    expect(evaluate.mock.calls[0]?.[0].regeneration).toBeUndefined();
+    expect(evaluate.mock.calls[0]?.[0].regeneration).toStrictEqual({
+      isRunning: isRegenerating,
+    });
   });
 
   it.each(["failure", "timed_out"])(
     "starts the lint fix of the pull requests of a suite that ended in %s",
     async (conclusion) => {
-      const {
-        context,
-        createSandbox,
-        evaluated,
-        fixLint,
-        fixed,
-        handlers,
-        startLintFix,
-      } = setup();
+      const { context, evaluated, fixLint, fixed, handlers, startLintFix } =
+        setup();
 
       await handlers.check_suite(
         delivery("check_suite", {
@@ -296,8 +290,6 @@ describe("check_suite", () => {
         reviewer: BOT,
         start: startLintFix,
       });
-      // Its session has a sandbox of its own.
-      expect(createSandbox).not.toHaveBeenCalled();
 
       options?.log("info", "line");
 

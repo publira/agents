@@ -70,7 +70,7 @@ const setup = ({
             repository: { name: "agents", owner: { login: "publira" } },
           },
         },
-        { deadline: 0, app, log }
+        { app, log }
       );
     },
     log,

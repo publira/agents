@@ -1,12 +1,31 @@
 import type { SandboxSession } from "eve/sandbox";
 
-import type { Sandbox } from "./runner.ts";
+export interface SandboxCommand {
+  cmd: string;
+  args?: readonly string[];
+  /** An absolute path. */
+  cwd?: string;
+  env?: Readonly<Record<string, string>>;
+  /** Kills the command once it has run this long. */
+  timeoutMs: number;
+}
+
+export interface SandboxCommandResult {
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+}
+
+/** A Linux machine, isolated from the app runtime, that runs commands. */
+export interface Sandbox {
+  run: (command: SandboxCommand) => Promise<SandboxCommandResult>;
+}
 
 /** The sandbox of an eve session, as the jobs that run in one use it. */
 export interface SessionSandbox extends Sandbox {
   /**
    * The sandbox's workspace, an absolute path, which eve's file tools and
-   * `bash` start from: the job checks the repository out there.
+   * `bash` start from: the jobs check the repository out there.
    */
   worktree: string;
   /** Cuts the sandbox off from the network for the rest of its life. */

@@ -45,7 +45,7 @@ const setup = (dryRun = false) => {
           repository: { name: "agents", owner: { login: "publira" } },
         },
       },
-      { app, log, deadline: Number.POSITIVE_INFINITY }
+      { app, log }
     );
 
   return { classifier, complete, deliver, log };

@@ -73,6 +73,11 @@ export interface AutoMergeRenovateUpdateOptions {
   reviewer: string;
   /** Whether auto-merge is on; see `readRenovateAutoMerge`. */
   enabled: boolean;
+  /**
+   * Only takes back the bot's decision for an earlier head, such as while
+   * the output of a new one is regenerated.
+   */
+  withdrawOnly?: boolean;
   /** Decides without changing anything. */
   dryRun?: boolean;
   precedentScanCache?: PrecedentScanCache;
@@ -422,13 +427,21 @@ const merge = async (
  * A decision lasts for one head, and only while it holds: every evaluation
  * makes it again. When the head moves, the bot's approval of it is dismissed,
  * or the decision no longer holds, the bot takes back the auto-merge or the
- * queue entry it made. With auto-merge off, it only takes back its own.
+ * queue entry it made. With auto-merge off, it only takes back its own, and
+ * with `withdrawOnly` only one it made for an earlier head.
  * Someone else's auto-merge or queue entry is left as it is.
  */
 export const autoMergeRenovateUpdate = async (
   options: AutoMergeRenovateUpdateOptions
 ): Promise<AutoMergeRenovateUpdateResult> => {
-  const { octokit, reviewer, enabled, dryRun = false } = options;
+  const {
+    octokit,
+    reviewer,
+    enabled,
+    dryRun = false,
+    withdrawOnly = false,
+  } = options;
+
   const state = await getPullRequestMergeState(octokit, options);
   const { headSha } = state;
 
@@ -445,6 +458,17 @@ export const autoMergeRenovateUpdate = async (
 
   if ("outcome" in settled) {
     return { headSha, ...settled.outcome };
+  }
+
+  if (withdrawOnly) {
+    return "standing" in settled
+      ? { headSha, status: "pending" }
+      : {
+          reason: "nothing is decided on the head yet",
+          status: "declined",
+          withdrew: settled.withdrew,
+          headSha,
+        };
   }
 
   const { mergeQueue, verdict } = await decide(options, state, approvedAt);

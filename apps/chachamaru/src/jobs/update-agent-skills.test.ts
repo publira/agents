@@ -16,22 +16,20 @@ import type { GitHubApp } from "@publira/github";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Log } from "#runtime/log.ts";
-import type {
-  Sandbox,
-  SandboxCommand,
-  SandboxRunner,
-} from "#sandbox/runner.ts";
+import type { SandboxCommand, SessionSandbox } from "#sandbox/session.ts";
 
 import {
+  planSkillsUpdate,
   SKILLS_UPDATE_BRANCH,
   SKILLS_VERSION,
+  startSkillsUpdatesEverywhere,
   updateAgentSkills,
-  updateAgentSkillsEverywhere,
+  updateAgentSkillsAndLog,
 } from "./update-agent-skills.ts";
-import type { UpdateAgentSkillsResult } from "./update-agent-skills.ts";
-
-// Where the job clones the repository in its sandbox.
-const SANDBOX_WORKTREE = "/tmp/repository";
+import type {
+  StartSkillsUpdate,
+  UpdateAgentSkillsResult,
+} from "./update-agent-skills.ts";
 
 // The directory npm takes for its project in the sandbox.
 const SANDBOX_NPM_PREFIX = "/tmp";
@@ -244,16 +242,16 @@ const localSandbox = ({
   },
   cloneExitCode = 0,
 }: LocalSandboxOptions) => {
-  const worktree = path.join(root, "sandbox", "repository");
+  const workspace = path.join(root, "sandbox");
+  const worktree = path.join(workspace, "repository");
   const commands: SandboxCommand[] = [];
+  mkdirSync(workspace);
 
-  const localize = (value: string) =>
-    value.replaceAll(SANDBOX_WORKTREE, worktree);
-
-  const sandbox: Sandbox = {
+  const sandbox: SessionSandbox = {
+    denyNetwork: () => Promise.reject(new Error("The update needs it")),
     run(command) {
       commands.push(command);
-      const args = (command.args ?? []).map(localize);
+      const { args = [] } = command;
 
       if (command.cmd === "npx") {
         return Promise.resolve({
@@ -272,8 +270,6 @@ const localSandbox = ({
           });
         }
 
-        mkdirSync(path.dirname(worktree), { recursive: true });
-
         const cloneArgs = args.map((arg) =>
           arg.startsWith("https://github.com/") ? `file://${origin}` : arg
         );
@@ -288,7 +284,7 @@ const localSandbox = ({
       }
 
       const result = spawnSync(command.cmd, args, {
-        cwd: command.cwd === undefined ? undefined : localize(command.cwd),
+        cwd: command.cwd,
         encoding: "utf-8",
         env: { ...process.env, ...command.env },
         maxBuffer: 64 * 1024 * 1024,
@@ -300,17 +296,10 @@ const localSandbox = ({
         stdout: result.stdout,
       });
     },
+    worktree: workspace,
   };
 
-  let started = 0;
-
-  const runner: SandboxRunner = (task) => {
-    started += 1;
-
-    return task(sandbox);
-  };
-
-  return { commands, runner, worktree, started: () => started };
+  return { commands, sandbox, worktree };
 };
 
 const repository = "/repos/publira/publira";
@@ -429,12 +418,34 @@ const fakeGitHub = ({
   };
 };
 
-const location = {
-  // A public repository is cloned without a token.
-  createReadToken: () => Promise.reject(new Error("No token for a public one")),
+const target = {
+  branch: "main",
   owner: "publira",
+  private: false,
   repo: "publira",
 };
+
+// A public repository is cloned without a token.
+const createReadToken = () =>
+  Promise.reject(new Error("No token for a public one"));
+
+describe(planSkillsUpdate, () => {
+  it("reads the default branch of a repository with skills", async () => {
+    const { octokit } = fakeGitHub({ private: true });
+
+    await expect(
+      planSkillsUpdate(octokit, { owner: "publira", repo: "publira" })
+    ).resolves.toStrictEqual({ ...target, private: true });
+  });
+
+  it("leaves a repository without skills-lock.json alone", async () => {
+    const { octokit } = fakeGitHub({ lock: null });
+
+    await expect(
+      planSkillsUpdate(octokit, { owner: "publira", repo: "publira" })
+    ).resolves.toBeUndefined();
+  });
+});
 
 describe(updateAgentSkills, () => {
   let root: string;
@@ -449,30 +460,15 @@ describe(updateAgentSkills, () => {
     rmSync(root, { force: true, recursive: true });
   });
 
-  it("leaves a repository without skills-lock.json alone", async () => {
-    const github = fakeGitHub({ lock: null });
-    const sandbox = localSandbox({ origin: fixture.origin, root });
-
-    await expect(
-      updateAgentSkills({
-        ...location,
-        octokit: github.octokit,
-        sandbox: sandbox.runner,
-      })
-    ).resolves.toStrictEqual({ status: "no-lock-file" });
-    expect(sandbox.started()).toBe(0);
-  });
-
   it("plans the update in a dry run", async () => {
     const github = fakeGitHub();
     const sandbox = localSandbox({ origin: fixture.origin, root });
 
     await expect(
-      updateAgentSkills({
-        ...location,
+      updateAgentSkills(sandbox.sandbox, target, {
+        createReadToken,
         dryRun: true,
         octokit: github.octokit,
-        sandbox: sandbox.runner,
       })
     ).resolves.toStrictEqual({
       baseSha: fixture.baseSha,
@@ -502,7 +498,7 @@ describe(updateAgentSkills, () => {
         "-y",
       ],
       cmd: "npx",
-      cwd: SANDBOX_WORKTREE,
+      cwd: sandbox.worktree,
       env: { CI: "true", NO_COLOR: "1" },
       timeoutMs: 120_000,
     });
@@ -512,10 +508,9 @@ describe(updateAgentSkills, () => {
     const github = fakeGitHub();
     const sandbox = localSandbox({ origin: fixture.origin, root });
 
-    const result = await updateAgentSkills({
-      ...location,
+    const result = await updateAgentSkills(sandbox.sandbox, target, {
+      createReadToken,
       octokit: github.octokit,
-      sandbox: sandbox.runner,
     });
 
     expect(result).toMatchObject({
@@ -620,11 +615,10 @@ describe(updateAgentSkills, () => {
     });
 
     await expect(
-      updateAgentSkills({
-        ...location,
+      updateAgentSkills(sandbox.sandbox, target, {
+        createReadToken,
         dryRun: true,
         octokit: github.octokit,
-        sandbox: sandbox.runner,
       })
     ).resolves.toStrictEqual({
       baseSha,
@@ -659,10 +653,9 @@ describe(updateAgentSkills, () => {
       root,
     });
 
-    await updateAgentSkills({
-      ...location,
+    await updateAgentSkills(sandbox.sandbox, target, {
+      createReadToken,
       octokit: github.octokit,
-      sandbox: sandbox.runner,
     });
 
     const body = (route: string) =>
@@ -693,10 +686,9 @@ describe(updateAgentSkills, () => {
     const sandbox = localSandbox({ origin: fixture.origin, root });
 
     await expect(
-      updateAgentSkills({
-        ...location,
+      updateAgentSkills(sandbox.sandbox, target, {
+        createReadToken,
         octokit: github.octokit,
-        sandbox: sandbox.runner,
       })
     ).resolves.toMatchObject({
       committed: false,
@@ -720,10 +712,9 @@ describe(updateAgentSkills, () => {
     const sandbox = localSandbox({ origin: fixture.origin, root });
 
     await expect(
-      updateAgentSkills({
-        ...location,
+      updateAgentSkills(sandbox.sandbox, target, {
+        createReadToken,
         octokit: github.octokit,
-        sandbox: sandbox.runner,
       })
     ).resolves.toMatchObject({ committed: true, status: "pull-request" });
     expect(github.writes.map(({ route }) => route)).toContain(
@@ -745,10 +736,9 @@ describe(updateAgentSkills, () => {
     });
 
     await expect(
-      updateAgentSkills({
-        ...location,
+      updateAgentSkills(sandbox.sandbox, target, {
+        createReadToken,
         octokit: github.octokit,
-        sandbox: sandbox.runner,
       })
     ).resolves.toStrictEqual({
       baseSha: fixture.baseSha,
@@ -768,10 +758,9 @@ describe(updateAgentSkills, () => {
     });
 
     await expect(
-      updateAgentSkills({
-        ...location,
+      updateAgentSkills(sandbox.sandbox, target, {
+        createReadToken,
         octokit: github.octokit,
-        sandbox: sandbox.runner,
       })
     ).resolves.toStrictEqual({
       exitCode: 128,
@@ -792,10 +781,9 @@ describe(updateAgentSkills, () => {
     });
 
     await expect(
-      updateAgentSkills({
-        ...location,
+      updateAgentSkills(sandbox.sandbox, target, {
+        createReadToken,
         octokit: github.octokit,
-        sandbox: sandbox.runner,
       })
     ).resolves.toStrictEqual({
       exitCode: 1,
@@ -807,16 +795,18 @@ describe(updateAgentSkills, () => {
   });
 
   it("clones a private repository with a read token it does not store", async () => {
-    const github = fakeGitHub({ private: true });
+    const github = fakeGitHub();
     const sandbox = localSandbox({ origin: fixture.origin, root });
 
-    await updateAgentSkills({
-      ...location,
-      createReadToken: () => Promise.resolve("ghs_read"),
-      dryRun: true,
-      octokit: github.octokit,
-      sandbox: sandbox.runner,
-    });
+    await updateAgentSkills(
+      sandbox.sandbox,
+      { ...target, private: true },
+      {
+        createReadToken: () => Promise.resolve("ghs_read"),
+        dryRun: true,
+        octokit: github.octokit,
+      }
+    );
 
     const header = `Authorization: Basic ${Buffer.from("x-access-token:ghs_read").toString("base64")}`;
 
@@ -828,7 +818,7 @@ describe(updateAgentSkills, () => {
       "--single-branch",
       "--branch=main",
       "https://github.com/publira/publira.git",
-      SANDBOX_WORKTREE,
+      sandbox.worktree,
     ]);
     // The update, which runs after the clone, cannot read the token back.
     expect(
@@ -840,39 +830,147 @@ describe(updateAgentSkills, () => {
     const github = fakeGitHub();
     const sandbox = localSandbox({ origin: fixture.origin, root });
 
-    const createReadToken = vi.fn<() => Promise<string>>(() =>
+    const readToken = vi.fn<() => Promise<string>>(() =>
       Promise.resolve("ghs_read")
     );
 
-    await updateAgentSkills({
-      ...location,
-      createReadToken,
+    await updateAgentSkills(sandbox.sandbox, target, {
+      createReadToken: readToken,
       dryRun: true,
       octokit: github.octokit,
-      sandbox: sandbox.runner,
     });
 
-    expect(createReadToken).not.toHaveBeenCalled();
+    expect(readToken).not.toHaveBeenCalled();
     expect(sandbox.commands[0]?.args?.[0]).toBe("clone");
   });
 
-  it("starts no sandbox when the read token cannot be created", async () => {
-    const github = fakeGitHub({ private: true });
+  it("runs nothing when the read token cannot be created", async () => {
+    const github = fakeGitHub();
     const sandbox = localSandbox({ origin: fixture.origin, root });
 
     await expect(
-      updateAgentSkills({
-        ...location,
-        createReadToken: () => Promise.reject(new Error("Bad credentials")),
-        octokit: github.octokit,
-        sandbox: sandbox.runner,
-      })
+      updateAgentSkills(
+        sandbox.sandbox,
+        { ...target, private: true },
+        {
+          createReadToken: () => Promise.reject(new Error("Bad credentials")),
+          octokit: github.octokit,
+        }
+      )
     ).rejects.toThrow("Bad credentials");
-    expect(sandbox.started()).toBe(0);
+    expect(sandbox.commands).toStrictEqual([]);
   });
 });
 
-describe(updateAgentSkillsEverywhere, () => {
+const unusedClient = createGitHubClient({
+  fetch: () => Promise.reject(new Error("unused")),
+});
+
+const common = {
+  dryRun: true,
+  installation: 7,
+  job: "update-agent-skills",
+  modelInvoked: false,
+  owner: "publira",
+};
+
+describe(updateAgentSkillsAndLog, () => {
+  const app: GitHubApp = {
+    getBotLogin: () => Promise.resolve("chachamaru-bot[bot]"),
+    getInstallationOctokit: () => Promise.resolve(unusedClient),
+    getRepositoryOctokit: () => Promise.reject(new Error("unused")),
+    octokit: unusedClient,
+  };
+
+  const sandbox: SessionSandbox = {
+    denyNetwork: () => Promise.reject(new Error("unused")),
+    run: () => Promise.reject(new Error("unused")),
+    worktree: "/workspace",
+  };
+
+  const runSession = async (
+    update: typeof updateAgentSkills,
+    configured: GitHubApp | undefined = app
+  ) => {
+    const log = vi.fn<Log>();
+
+    await updateAgentSkillsAndLog(
+      { ...target, installationId: 7 },
+      {
+        app: configured,
+        dryRun: true,
+        openSandbox: () => Promise.resolve(sandbox),
+        log,
+        update,
+      }
+    );
+
+    return log;
+  };
+
+  it("updates the skills in the session's sandbox and logs the outcome", async () => {
+    const update = vi.fn<typeof updateAgentSkills>(() =>
+      Promise.resolve({
+        baseSha: "base",
+        ignoredPaths: [],
+        status: "unchanged",
+      })
+    );
+
+    const log = await runSession(update);
+
+    expect(update).toHaveBeenCalledExactlyOnceWith(
+      sandbox,
+      expect.objectContaining(target),
+      expect.objectContaining({ dryRun: true, octokit: unusedClient })
+    );
+    expect(log).toHaveBeenCalledExactlyOnceWith(
+      "info",
+      "Agent skills checked",
+      expect.objectContaining({
+        ...common,
+        repo: "publira",
+        status: "unchanged",
+      })
+    );
+  });
+
+  it("warns of an update that failed in the sandbox", async () => {
+    const log = await runSession(() =>
+      Promise.resolve({
+        exitCode: 1,
+        output: "Failed to fetch skill",
+        status: "failed",
+        step: "update",
+      })
+    );
+
+    expect(log).toHaveBeenCalledExactlyOnceWith(
+      "warn",
+      "Agent skills update failed in the sandbox; the repository is left as it is",
+      expect.objectContaining({
+        ...common,
+        exitCode: 1,
+        output: "Failed to fetch skill",
+        step: "update",
+      })
+    );
+  });
+
+  it("logs an update that threw", async () => {
+    const log = await runSession(() =>
+      Promise.reject(new Error("GitHub is down"))
+    );
+
+    expect(log).toHaveBeenCalledExactlyOnceWith(
+      "error",
+      "Agent skills update failed",
+      expect.objectContaining({ ...common, error: "GitHub is down" })
+    );
+  });
+});
+
+describe(startSkillsUpdatesEverywhere, () => {
   const installationRepositories = [
     { archived: false, default_branch: "main", name: "publira" },
     { archived: true, default_branch: "main", name: "old-site" },
@@ -907,75 +1005,41 @@ describe(updateAgentSkillsEverywhere, () => {
     octokit,
   };
 
-  it("runs on each unarchived repository and logs each outcome", async () => {
+  it("starts a session for each unarchived repository with skills", async () => {
     const log = vi.fn<Log>();
+    const start = vi.fn<StartSkillsUpdate>(() => Promise.resolve("session-1"));
 
-    const job = vi.fn<typeof updateAgentSkills>(({ repo }) => {
-      if (repo === "website") {
-        return Promise.resolve({ status: "no-lock-file" });
-      }
+    await startSkillsUpdatesEverywhere({
+      plan: (_, { repo }) => {
+        if (repo === "agents") {
+          return Promise.reject(new Error("GitHub is down"));
+        }
 
-      if (repo === "agents") {
-        return Promise.reject(new Error("GitHub is down"));
-      }
-
-      return Promise.resolve({
-        exitCode: 1,
-        output: "Failed to fetch skill",
-        status: "failed",
-        step: "update",
-      });
-    });
-
-    await updateAgentSkillsEverywhere({
+        return Promise.resolve(
+          repo === "website" ? undefined : { ...target, repo }
+        );
+      },
+      dryRun: true,
       app,
-      job,
       log,
-      dryRun: true,
-      sandbox: (task) =>
-        task({
-          run: () => Promise.reject(new Error("unused")),
-        }),
+      start,
     });
 
-    expect(
-      job.mock.calls.map(([{ repo, dryRun }]) => ({ dryRun, repo }))
-    ).toStrictEqual([
-      { dryRun: true, repo: "publira" },
-      { dryRun: true, repo: "website" },
-      { dryRun: true, repo: "agents" },
-    ]);
-
-    const common = {
-      dryRun: true,
-      installation: 7,
-      job: "update-agent-skills",
-      modelInvoked: false,
-      owner: "publira",
-    };
-
+    expect(start).toHaveBeenCalledExactlyOnceWith({
+      ...target,
+      installationId: 7,
+    });
     expect(log.mock.calls).toStrictEqual(
       expect.arrayContaining([
         [
-          "warn",
-          "Agent skills update failed in the sandbox; the repository is left as it is",
-          expect.objectContaining({
-            ...common,
-            exitCode: 1,
-            output: "Failed to fetch skill",
-            repo: "publira",
-            status: "failed",
-            step: "update",
-          }),
+          "info",
+          "Agent skills update started",
+          { ...common, repo: "publira", session: "session-1" },
         ],
         [
           "info",
           "Agent skills checked",
-          expect.objectContaining({
-            ...common,
-            repo: "website",
-            status: "no-lock-file",
-          }),
+          { ...common, repo: "website", status: "no-lock-file" },
         ],
         [
           "error",

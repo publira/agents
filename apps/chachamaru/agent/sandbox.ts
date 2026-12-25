@@ -13,7 +13,7 @@ const VCPUS = 4;
 // Without a `prepare` step, the build needs no Vercel credentials.
 export const environment = VercelSandbox.environment();
 
-// Only the sessions of the lint fix open a sandbox: eve opens one once a
+// Only the sessions of the bot's jobs open a sandbox: eve opens one once a
 // hook or a tool asks for it, and the other sessions have no tool that does.
 export default defineSandbox(async () => {
   const sandbox = await environment.open({

@@ -11,7 +11,6 @@ import {
   parseRegenerationConfig,
   readWorkflowEnv,
   REGENERATION_CONFIG_PATH,
-  regenerationSeconds,
   RENOVATE_LOGIN,
   triggeredRegenerationTargets,
 } from "@publira/maintenance-policies";
@@ -31,8 +30,7 @@ import {
   stageChanges,
   tail,
 } from "#sandbox/git.ts";
-import { SandboxDeadlineError } from "#sandbox/runner.ts";
-import type { Sandbox, SandboxRunner } from "#sandbox/runner.ts";
+import type { Sandbox, SessionSandbox } from "#sandbox/session.ts";
 
 /** The subject of the bot's commit of regenerated output. */
 export const REGENERATION_COMMIT_SUBJECT =
@@ -49,42 +47,39 @@ const REGENERATED_TARGET_LINE = new RegExp(
   "gmu"
 );
 
-// Where the sandbox checks the pull request out.
-const WORKTREE = "/tmp/repository";
-
 const FETCH_TIMEOUT_MS = 60_000;
-
-// How long the Git commands before the setup may run: the init, the fetch,
-// and the checkout.
-const CHECKOUT_MS = GIT_TIMEOUT_MS + FETCH_TIMEOUT_MS + GIT_TIMEOUT_MS;
-
-// How long the Git commands after the command may run, to read back what it
-// changed: staging the changes, listing them, and reading the blobs.
-const READ_BACK_MS = 3 * GIT_TIMEOUT_MS;
-
-/**
- * How long a target's sandbox may live: every command in it for as long as
- * it may run, the setup commands and the command for as long as the target
- * lets them. The declaration's maximum keeps it within the 800 seconds the
- * project allows the Vercel Function that the webhook handler and the
- * hourly sweep run in, and the targets run at the same time.
- */
-const sandboxTimeoutMs = (target: RegenerationTarget) =>
-  CHECKOUT_MS + regenerationSeconds(target) * 1000 + READ_BACK_MS;
 
 // Where a setup command installs a generator; it is on the PATH of the
 // setup commands and of the command.
 const SHELL_PRELUDE =
   'mkdir -p "$HOME/.local/bin"\nexport PATH="$HOME/.local/bin:$PATH"\n';
 
-export interface RegenerateGeneratedOutputOptions {
+export interface PlanRegenerationOptions {
   octokit: Octokit;
   owner: string;
   repo: string;
   pullNumber: number;
   /** The App's bot login, which authors the commit. */
   botLogin: string;
-  sandbox: SandboxRunner;
+}
+
+/** What a regeneration runs on, as JSON, which a session keeps. */
+export interface RegenerationWork {
+  owner: string;
+  repo: string;
+  pullNumber: number;
+  headSha: string;
+  /** The pull request's branch. */
+  branch: string;
+  /** Whether the repository is private, so the fetch needs a token. */
+  private: boolean;
+  /** The targets to regenerate, as the base branch declares them. */
+  targets: RegenerationTarget[];
+}
+
+/** How a regeneration reaches GitHub. */
+export interface RegenerateGeneratedOutputOptions {
+  octokit: Octokit;
   /**
    * Creates a token that can only read the repository, which the sandbox
    * fetches a private repository with. A public one is fetched anonymously.
@@ -120,7 +115,7 @@ export type RegenerationTargetResult = { target: string } & (
       output: string;
     }
   | {
-      /** The regeneration threw, such as when no sandbox could start. */
+      /** The regeneration threw, such as when the sandbox stopped. */
       status: "error";
       error: string;
     }
@@ -142,17 +137,21 @@ export type RegenerateGeneratedOutputResult =
       targets: RegenerationTargetResult[];
     };
 
-interface SandboxRequest {
-  owner: string;
-  repo: string;
-  headSha: string;
-  readToken: string | undefined;
-  target: RegenerationTarget;
-  env: Readonly<Record<string, string>>;
-}
+export type PlannedRegeneration =
+  | {
+      /** Nothing is left to regenerate. */
+      status: "settled";
+      result: RegenerateGeneratedOutputResult;
+    }
+  | { status: "planned"; work: RegenerationWork };
+
+type SandboxFailure = Omit<
+  Extract<RegenerationTargetResult, { status: "failed" }>,
+  "target"
+>;
 
 type SandboxResult =
-  | Omit<Extract<RegenerationTargetResult, { status: "failed" }>, "target">
+  | SandboxFailure
   | {
       status: "regenerated";
       changes: GitFileChange[];
@@ -175,17 +174,32 @@ const failure = (
 });
 
 /**
- * Checks out the head, installs a target's generators, runs its command, and
- * reads back what changed under its generated paths. The sandbox gets no
- * credential but the read token, and that only for the fetch, which does not
- * store it where the setup or the command could read it.
+ * The directories a target has to itself. The targets share the sandbox and
+ * run at the same time, so each has a checkout and a home of its own: one
+ * target's changes are not taken for another's, and each finds the
+ * generators its own setup installed.
  */
-const regenerateInSandbox = async (
+const directoriesOf = (
+  sandbox: SessionSandbox,
+  { name }: RegenerationTarget
+) => ({
+  home: `${sandbox.worktree}/${name}/home`,
+  worktree: `${sandbox.worktree}/${name}/repository`,
+});
+
+/**
+ * Checks out the head for a target; returns the failure of the fetch, if it
+ * failed. The fetch does not store the read token, the only credential the
+ * sandbox gets, where the setup or the command could read it.
+ */
+const checkOut = async (
   sandbox: Sandbox,
-  { owner, repo, headSha, readToken, target, env }: SandboxRequest
-): Promise<SandboxResult> => {
+  { owner, repo, headSha }: RegenerationWork,
+  worktree: string,
+  readToken: string | undefined
+): Promise<SandboxFailure | undefined> => {
   await runChecked(sandbox, {
-    args: ["init", "--quiet", WORKTREE],
+    args: ["init", "--quiet", worktree],
     cmd: "git",
     timeoutMs: GIT_TIMEOUT_MS,
   });
@@ -194,7 +208,7 @@ const regenerateInSandbox = async (
     args: [
       ...readTokenOptions(readToken),
       "-C",
-      WORKTREE,
+      worktree,
       "fetch",
       "--quiet",
       "--depth=1",
@@ -211,14 +225,28 @@ const regenerateInSandbox = async (
     return failure("fetch", fetch);
   }
 
-  await git(sandbox, WORKTREE, "checkout", "--quiet", "--detach", "FETCH_HEAD");
+  await git(sandbox, worktree, "checkout", "--quiet", "--detach", "FETCH_HEAD");
+
+  return undefined;
+};
+
+/**
+ * Installs a target's generators, runs its command, and reads back what
+ * changed under its generated paths.
+ */
+const regenerateInSandbox = async (
+  sandbox: SessionSandbox,
+  target: RegenerationTarget,
+  env: Readonly<Record<string, string>>
+): Promise<SandboxResult> => {
+  const { home, worktree } = directoriesOf(sandbox, target);
 
   const shell = (script: string, timeoutMs: number) =>
     sandbox.run({
       args: ["-eo", "pipefail", "-c", `${SHELL_PRELUDE}${script}`],
       cmd: "bash",
-      cwd: WORKTREE,
-      env: { ...env, CI: "true", NO_COLOR: "1" },
+      cwd: worktree,
+      env: { ...env, CI: "true", HOME: home, NO_COLOR: "1" },
       timeoutMs,
     });
 
@@ -237,11 +265,11 @@ const regenerateInSandbox = async (
     return failure("command", regeneration);
   }
 
-  const changes = await stageChanges(sandbox, WORKTREE);
+  const changes = await stageChanges(sandbox, worktree);
 
   const blobs = await readBlobs(
     sandbox,
-    WORKTREE,
+    worktree,
     changes.flatMap(({ after, path }) =>
       after !== undefined && matchesAnyPathPattern(target.paths, path)
         ? [after.sha]
@@ -268,7 +296,7 @@ interface PullRequestRefs {
 
 /** Reads the declaration from the base branch, or why there is none. */
 const readConfig = async (
-  { octokit, owner, repo }: RegenerateGeneratedOutputOptions,
+  { octokit, owner, repo }: PlanRegenerationOptions,
   baseSha: string
 ): Promise<RegenerationConfig | Skip> => {
   const source = await readOptionalRepositoryFile(octokit, {
@@ -289,9 +317,9 @@ const readConfig = async (
 
 /** Reads the head's workflow env that a target names, if any. */
 const readEnv = async (
-  { octokit, owner, repo }: RegenerateGeneratedOutputOptions,
-  { workflowEnv }: RegenerationTarget,
-  headSha: string
+  octokit: Octokit,
+  { owner, repo, headSha }: RegenerationWork,
+  { workflowEnv }: RegenerationTarget
 ): Promise<Record<string, string> | Skip> => {
   if (workflowEnv === undefined) {
     return {};
@@ -370,8 +398,8 @@ const completedTargets = (
  * approval reads them, and the bot's regeneration commits on top of the
  * head have not completed them already.
  */
-const plan = async (
-  options: RegenerateGeneratedOutputOptions,
+const planTargets = async (
+  options: PlanRegenerationOptions,
   { baseSha, headSha }: PullRequestRefs
 ): Promise<Plan | Skip> => {
   const { octokit, owner, repo, botLogin } = options;
@@ -431,79 +459,66 @@ type TargetRun =
     >
   | Regenerated;
 
-interface TargetRequest {
-  options: RegenerateGeneratedOutputOptions;
-  headSha: string;
-  readToken: string | undefined;
-}
-
 /**
- * Regenerates one target in a sandbox of its own and splits what changed
- * into its generated paths and the rest. It never throws, so one target's
- * failure leaves the others' output to commit.
+ * Runs a step of one target. It never throws, so one target's failure leaves
+ * the others' output to commit.
  */
-const regenerateTarget = async (
-  { options, headSha, readToken }: TargetRequest,
-  target: RegenerationTarget
-): Promise<TargetRun> => {
-  const { owner, repo, sandbox } = options;
-
+const runStep = async <T>(
+  { name }: RegenerationTarget,
+  step: () => Promise<T>
+): Promise<T | (RegenerationTargetResult & { status: "error" })> => {
   try {
-    const env = await readEnv(options, target, headSha);
-
-    if (isSkip(env)) {
-      return { reason: env.reason, status: "skipped", target: target.name };
-    }
-
-    const regenerated = await sandbox(
-      (session) =>
-        regenerateInSandbox(session, {
-          env,
-          headSha,
-          owner,
-          readToken,
-          repo,
-          target,
-        }),
-      { timeoutMs: sandboxTimeoutMs(target) }
-    );
-
-    if (regenerated.status === "failed") {
-      return { ...regenerated, target: target.name };
-    }
-
-    const isGenerated = ({ path }: GitFileChange) =>
-      matchesAnyPathPattern(target.paths, path);
-
-    const committed = regenerated.changes.filter(isGenerated);
-
-    const ignoredPaths = regenerated.changes
-      .filter((change) => !isGenerated(change))
-      .map(({ path }) => path);
-
-    return committed.length === 0
-      ? { ignoredPaths, status: "unchanged", target: target.name }
-      : {
-          blobs: regenerated.blobs,
-          paths: committed.map(({ path }) => path),
-          status: "regenerated",
-          committed,
-          ignoredPaths,
-          target,
-        };
+    return await step();
   } catch (error) {
-    // The function has too little time left for the sandbox: a later
-    // evaluation regenerates the target.
-    if (error instanceof SandboxDeadlineError) {
-      return { reason: error.message, status: "skipped", target: target.name };
-    }
-
     return {
       error: error instanceof Error ? error.message : String(error),
       status: "error",
-      target: target.name,
+      target: name,
     };
   }
+};
+
+/**
+ * Regenerates one target in its checkout and splits what changed into its
+ * generated paths and the rest.
+ */
+const regenerateTarget = async (
+  sandbox: SessionSandbox,
+  octokit: Octokit,
+  work: RegenerationWork,
+  target: RegenerationTarget
+): Promise<TargetRun> => {
+  const env = await readEnv(octokit, work, target);
+
+  if (isSkip(env)) {
+    return { reason: env.reason, status: "skipped", target: target.name };
+  }
+
+  const regenerated = await regenerateInSandbox(sandbox, target, env);
+
+  if (regenerated.status === "failed") {
+    return { ...regenerated, target: target.name };
+  }
+
+  const isGenerated = ({ path }: GitFileChange) =>
+    matchesAnyPathPattern(target.paths, path);
+
+  const committed = regenerated.changes.filter(isGenerated);
+
+  const ignoredPaths = regenerated.changes
+    .filter((change) => !isGenerated(change))
+    .map(({ path }) => path);
+
+  return committed.length === 0
+    ? { ignoredPaths, status: "unchanged", target: target.name }
+    : {
+        blobs: regenerated.blobs,
+        paths: committed.map(({ path }) => path),
+        status: "regenerated",
+        committed,
+        ignoredPaths,
+        target,
+      };
 };
 
 const contentOf =
@@ -523,39 +538,16 @@ const contentOf =
   };
 
 /**
- * Regenerates the output of a repository's code generators on a Renovate
- * pull request that changes one of the files the repository declares in
- * {@link REGENERATION_CONFIG_PATH}, such as a generator's pinned version,
- * and commits the generated paths that changed to the pull request's
- * branch. Renovate rewrites the versions but cannot run the generators, so
- * the repository's CI would reject such a pull request until someone did.
- *
- * Each target the pull request triggers runs at the same time, in a sandbox
- * of its own, and contributes only its own generated paths to one commit; a
- * target that fails leaves the others' output to commit.
- *
- * The declaration is read from the base branch, so a pull request cannot
- * widen what the bot commits. The command runs the pull request's own code,
- * in a sandbox with no write credential; the generators are the versions the
- * head's workflow pins, the ones CI verifies the output with. No model is
- * asked.
- *
- * It commits only when the generated files differ from the head's, on top
- * of the head and only as a fast-forward, and leaves a head that is its own
- * regeneration commit alone. Renovate may discard the commit when it
- * rewrites its branch; the evaluation of that push brings it back.
+ * Decides what to regenerate on a Renovate pull request, from what GitHub
+ * tells: the targets whose files, such as a generator's pinned version, it
+ * changes, as the repository declares them in
+ * {@link REGENERATION_CONFIG_PATH} on the base branch, except those the bot's
+ * regeneration commits on top of the head completed.
  */
-export const regenerateGeneratedOutput = async (
-  options: RegenerateGeneratedOutputOptions
-): Promise<RegenerateGeneratedOutputResult> => {
-  const {
-    octokit,
-    owner,
-    repo,
-    pullNumber,
-    createReadToken,
-    dryRun = false,
-  } = options;
+export const planRegeneration = async (
+  options: PlanRegenerationOptions
+): Promise<PlannedRegeneration> => {
+  const { octokit, owner, repo, pullNumber } = options;
 
   const { data: pullRequest } = await octokit.rest.pulls.get({
     pull_number: pullNumber,
@@ -565,8 +557,10 @@ export const regenerateGeneratedOutput = async (
 
   const headSha = pullRequest.head.sha;
 
-  const skip = (reason: string) =>
-    ({ headSha, reason, status: "skipped" }) as const;
+  const skip = (reason: string): PlannedRegeneration => ({
+    result: { headSha, reason, status: "skipped" },
+    status: "settled",
+  });
 
   if (!isRenovate(pullRequest.user)) {
     return skip("Renovate did not open the pull request");
@@ -580,22 +574,73 @@ export const regenerateGeneratedOutput = async (
     return skip("its branch is in another repository");
   }
 
-  const planned = await plan(options, {
+  const planned = await planTargets(options, {
     baseSha: pullRequest.base.sha,
     headSha,
   });
 
-  if (isSkip(planned)) {
-    return skip(planned.reason);
-  }
+  return isSkip(planned)
+    ? skip(planned.reason)
+    : {
+        status: "planned",
+        work: {
+          branch: pullRequest.head.ref,
+          private: pullRequest.base.repo.private,
+          targets: planned.targets,
+          headSha,
+          owner,
+          pullNumber,
+          repo,
+        },
+      };
+};
 
-  const readToken = pullRequest.base.repo.private
-    ? await createReadToken()
-    : undefined;
+/**
+ * Regenerates the output of a repository's code generators on a planned
+ * head, and commits the generated paths that changed to the pull request's
+ * branch. Renovate rewrites the generators' versions but cannot run them, so
+ * the repository's CI would reject such a pull request until someone did.
+ *
+ * The targets run at the same time, and each contributes only its own
+ * generated paths to one commit; a target that fails leaves the others'
+ * output to commit.
+ *
+ * The declaration is read from the base branch, so a pull request cannot
+ * widen what the bot commits. The command runs the pull request's own code,
+ * in a sandbox with no write credential; the generators are the versions the
+ * head's workflow pins, the ones CI verifies the output with. No model is
+ * asked.
+ *
+ * It commits only when the generated files differ from the head's, on top
+ * of the head and only as a fast-forward. Renovate may discard the commit
+ * when it rewrites its branch; the evaluation of that push brings it back.
+ */
+export const regenerateGeneratedOutput = async (
+  sandbox: SessionSandbox,
+  work: RegenerationWork,
+  { octokit, createReadToken, dryRun = false }: RegenerateGeneratedOutputOptions
+): Promise<RegenerateGeneratedOutputResult> => {
+  const { owner, repo, headSha } = work;
+  const readToken = work.private ? await createReadToken() : undefined;
 
+  const checkouts = await Promise.all(
+    work.targets.map((target) =>
+      runStep(target, async () => {
+        const { worktree } = directoriesOf(sandbox, target);
+        const failed = await checkOut(sandbox, work, worktree, readToken);
+
+        return failed && { ...failed, target: target.name };
+      })
+    )
+  );
+
+  // No target's code starts before every fetch is done: a process in the
+  // sandbox can read the arguments of another, the read token among them.
   const runs = await Promise.all(
-    planned.targets.map((target) =>
-      regenerateTarget({ headSha, options, readToken }, target)
+    work.targets.map(
+      (target, index): Promise<TargetRun> | TargetRun =>
+        checkouts[index] ??
+        runStep(target, () => regenerateTarget(sandbox, octokit, work, target))
     )
   );
 
@@ -637,7 +682,7 @@ export const regenerateGeneratedOutput = async (
   );
 
   const commit = await addCommitToBranch(octokit, {
-    branch: pullRequest.head.ref,
+    branch: work.branch,
     files: Object.fromEntries(
       committed.map(({ blobs, change }) => [
         change.path,

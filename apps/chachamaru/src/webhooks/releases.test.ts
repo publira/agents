@@ -35,7 +35,7 @@ const setup = () => {
 
   return {
     clear,
-    context: { app, deadline: 0, log: vi.fn<Log>() },
+    context: { app, log: vi.fn<Log>() },
     handlers: createReleaseHandlers({
       clear,
       readSettings: () => ({ dryRun: true, renovateAutoMerge: false }),

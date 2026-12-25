@@ -1,4 +1,3 @@
-import { createRepositoryReadToken } from "@publira/github";
 import { RENOVATE_LOGIN } from "@publira/maintenance-policies";
 import { z } from "zod";
 
@@ -7,15 +6,13 @@ import {
   evaluateRenovateUpdatesEverywhere,
   startLintFixAndLog,
 } from "#jobs/evaluate-renovate-update.ts";
+import type {
+  IsRegenerating,
+  StartRegeneration,
+} from "#jobs/evaluate-renovate-update.ts";
 import type { StartLintFix } from "#jobs/lint-fix-session.ts";
 import { withFields } from "#runtime/log.ts";
-import type { Log } from "#runtime/log.ts";
 import { readSettings } from "#runtime/settings.ts";
-import {
-  createVercelSandboxRunner,
-  limitSandboxesToDeadline,
-} from "#sandbox/runner.ts";
-import type { SandboxRunner } from "#sandbox/runner.ts";
 
 import type { WebhookHandler } from "./receive-webhook.ts";
 
@@ -74,7 +71,7 @@ const EVALUATED_ACTIONS = new Set([
 
 // The actions that give a pull request a head whose generated output may need
 // regenerating. The other events leave the head as the push's evaluation
-// found it, and starting a sandbox for each of them would only repeat it.
+// found it, and a regeneration for each of them would only repeat it.
 const REGENERATING_ACTIONS = new Set(["opened", "reopened", "synchronize"]);
 
 type Payload = z.infer<typeof repositoryEvent>;
@@ -85,26 +82,21 @@ export interface RenovateUpdateHandlerOptions {
   fixLint: typeof startLintFixAndLog;
   /** Reads the settings for each delivery. */
   readSettings: typeof readSettings;
-  /**
-   * Creates the sandbox runner that regenerates generated output, which
-   * starts no sandbox that would outlive the delivery's function
-   * (`deadline`).
-   */
-  createSandbox: (log: Log, deadline: number) => SandboxRunner;
   /** Starts the session that applies a lint fix. */
   startLintFix: StartLintFix;
+  /** Starts the session that regenerates a head's generated output. */
+  startRegeneration: StartRegeneration;
+  /** Tells whether such a session runs. */
+  isRegenerating: IsRegenerating;
 }
-
-const createRepositorySandbox = (log: Log, deadline: number) =>
-  limitSandboxesToDeadline(createVercelSandboxRunner({ log }), deadline);
 
 /**
  * The handlers that approve equivalent Renovate updates, and auto-merge them,
  * as the settings allow, by event name:
  *
  * - `pull_request` evaluates a Renovate pull request when it opens or
- *   changes, and regenerates its generated output when it opens or is
- *   pushed to. When one merges, it may be the precedent that the open pull
+ *   changes, and starts the regeneration of its generated output when it
+ *   opens or is pushed to. When one merges, it may be the precedent that the open pull
  *   requests from the same branch in other repositories wait for, so those
  *   are evaluated.
  * - `check_suite` evaluates the Renovate pull requests of a suite that
@@ -123,17 +115,18 @@ export const createRenovateUpdateHandlers = ({
   evaluateEverywhere = evaluateRenovateUpdatesEverywhere,
   fixLint = startLintFixAndLog,
   readSettings: read = readSettings,
-  createSandbox = createRepositorySandbox,
   startLintFix,
+  startRegeneration,
+  isRegenerating,
 }: Partial<RenovateUpdateHandlerOptions> &
-  Pick<RenovateUpdateHandlerOptions, "startLintFix">): Record<
-  "check_suite" | "pull_request" | "status",
-  WebhookHandler
-> => {
+  Pick<
+    RenovateUpdateHandlerOptions,
+    "isRegenerating" | "startLintFix" | "startRegeneration"
+  >): Record<"check_suite" | "pull_request" | "status", WebhookHandler> => {
   // What the jobs of one delivery share.
   const prepare = async (
     payload: Payload,
-    { app, deadline, log }: Parameters<WebhookHandler>[1]
+    { app, log }: Parameters<WebhookHandler>[1]
   ) => {
     const repo = payload.repository.name;
 
@@ -149,14 +142,6 @@ export const createRenovateUpdateHandlers = ({
     return {
       log: installationLog,
       owner: payload.repository.owner.login,
-      repositorySandbox: () => ({
-        createReadToken: () =>
-          createRepositoryReadToken(app, {
-            installationId: payload.installation.id,
-            repo,
-          }),
-        sandbox: createSandbox(installationLog, deadline),
-      }),
       settings: read(log),
       octokit,
       repo,
@@ -170,19 +155,22 @@ export const createRenovateUpdateHandlers = ({
     context: Parameters<WebhookHandler>[1],
     { regenerate = false } = {}
   ) => {
-    const { log, octokit, owner, repo, repositorySandbox, reviewer, settings } =
-      await prepare(payload, context);
-
-    const regeneration = regenerate ? repositorySandbox() : undefined;
+    const { log, octokit, owner, repo, reviewer, settings } = await prepare(
+      payload,
+      context
+    );
 
     for (const pullNumber of new Set(pullNumbers)) {
       // oxlint-disable-next-line no-await-in-loop -- one pull request at a time
       await evaluateOne({
+        installationId: payload.installation.id,
+        regeneration: regenerate
+          ? { start: startRegeneration }
+          : { isRunning: isRegenerating },
         log,
         octokit,
         owner,
         pullNumber,
-        regeneration,
         repo,
         reviewer,
         settings,
@@ -190,8 +178,8 @@ export const createRenovateUpdateHandlers = ({
     }
   };
 
-  // Starts the lint fix of pull requests whose head a check failed on. Approval waits for the checks to pass, so nothing else is
-  // evaluated.
+  // Starts the lint fix of pull requests whose head a check failed on.
+  // Approval waits for the checks to pass, so nothing else is evaluated.
   const fixLintOf = async (
     payload: Payload,
     pullNumbers: readonly number[],
@@ -247,8 +235,10 @@ export const createRenovateUpdateHandlers = ({
 
       if (action === "closed" && pullRequest.merged === true) {
         await evaluateEverywhere({
-          ...context,
+          app: context.app,
           headRef: pullRequest.head.ref,
+          log: context.log,
+          regeneration: { isRunning: isRegenerating },
           settings: read(context.log),
         });
       } else if (EVALUATED_ACTIONS.has(action)) {

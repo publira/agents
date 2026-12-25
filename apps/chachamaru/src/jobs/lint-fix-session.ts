@@ -1,10 +1,9 @@
 import { createRepositoryReadToken } from "@publira/github";
-import type { GitHubApp, Octokit } from "@publira/github";
+import type { Octokit } from "@publira/github";
 
 import type { LintFindingsModelOutcome } from "#ai/lint-findings.ts";
 import { loggableFailure, withFields } from "#runtime/log.ts";
 import type { Log } from "#runtime/log.ts";
-import type { SessionSandbox } from "#sandbox/session.ts";
 
 import {
   finishLintFix,
@@ -20,6 +19,8 @@ import {
   askReleaseAgeExemption,
   summarizeReleaseAgeExemptionResult,
 } from "./exempt-release-age-violations.ts";
+import { connect } from "./session-options.ts";
+import type { SessionOptions } from "./session-options.ts";
 
 /** What a session of the lint fix works on, as JSON. */
 export interface LintFixSessionTarget extends LintFixTarget {
@@ -30,14 +31,7 @@ export interface LintFixSessionTarget extends LintFixTarget {
 /** Starts the session of a lint fix and returns its ID. */
 export type StartLintFix = (target: LintFixSessionTarget) => Promise<string>;
 
-export interface LintFixSessionOptions {
-  /** `undefined` when the GitHub App is not configured. */
-  app: GitHubApp | undefined;
-  /** Opens the session's sandbox. */
-  openSandbox: () => Promise<SessionSandbox>;
-  /** Fixes the files without committing them or commenting. */
-  dryRun: boolean;
-  log: Log;
+export interface LintFixSessionOptions extends SessionOptions {
   /** Replaced in tests. */
   jobs?: Partial<{
     exempt: typeof askReleaseAgeExemption;
@@ -56,22 +50,6 @@ const fieldsOf = (
   owner,
   repo,
 });
-
-const connect = async (
-  app: GitHubApp | undefined,
-  { installationId }: LintFixSessionTarget
-) => {
-  if (app === undefined) {
-    throw new Error("The GitHub App is not configured");
-  }
-
-  const [octokit, botLogin] = await Promise.all([
-    app.getInstallationOctokit(installationId),
-    app.getBotLogin(),
-  ]);
-
-  return { app, botLogin, octokit };
-};
 
 const logResult = (log: Log, result: ApplyLintFixesResult) => {
   log(

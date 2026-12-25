@@ -1,14 +1,10 @@
-import {
-  createRepositoryReadToken,
-  listAppRepositories,
-} from "@publira/github";
+import { listAppRepositories } from "@publira/github";
 import type { GitHubApp, Octokit } from "@publira/github";
 import { isRenovate } from "@publira/maintenance-policies";
 
 import { loggableFailure, withFields } from "#runtime/log.ts";
 import type { Log } from "#runtime/log.ts";
 import type { Settings } from "#runtime/settings.ts";
-import type { SandboxRunner } from "#sandbox/runner.ts";
 
 import { planLintFix, summarizeLintFixResult } from "./apply-lint-fixes.ts";
 import {
@@ -24,9 +20,12 @@ import {
 import { minimizeOutdatedReleaseAgeQuestions } from "./exempt-release-age-violations.ts";
 import type { StartLintFix } from "./lint-fix-session.ts";
 import {
-  regenerateGeneratedOutput,
-  regenerationMovesHead,
+  planRegeneration,
   summarizeRegenerationResult,
+} from "./regenerate-generated-output.ts";
+import type {
+  PlannedRegeneration,
+  RegenerationWork,
 } from "./regenerate-generated-output.ts";
 import {
   summarizeLockFileSyncResult,
@@ -37,7 +36,7 @@ import type { SyncDevContainerLockFileResult } from "./sync-devcontainer-lock-fi
 export interface RenovateUpdateJobs {
   minimizeOutdatedQuestions: typeof minimizeOutdatedReleaseAgeQuestions;
   syncLockFile: typeof syncDevContainerLockFile;
-  regenerate: typeof regenerateGeneratedOutput;
+  planRegeneration: typeof planRegeneration;
   approve: typeof approveEquivalentRenovateUpdate;
   autoMerge: typeof autoMergeRenovateUpdate;
 }
@@ -49,14 +48,38 @@ const DEFERRING_SYNC_STATUSES = new Set<
   SyncDevContainerLockFileResult["status"]
 >(["committed", "head-moved", "would-commit"]);
 
-/**
- * What the regeneration runs a repository's generators with.
- */
-export interface RepositorySandbox {
-  sandbox: SandboxRunner;
-  /** Creates a token that can only read the repository; see the jobs. */
-  createReadToken: () => Promise<string>;
+/** What a session of the regeneration works on, as JSON. */
+export interface RegenerationSessionTarget extends RegenerationWork {
+  /** The App's installation the repository belongs to. */
+  installationId: number;
 }
+
+/** The head of a pull request, which has at most one regeneration at a time. */
+export type RegenerationHead = Pick<
+  RegenerationWork,
+  "headSha" | "owner" | "pullNumber" | "repo"
+>;
+
+/**
+ * Starts the session that regenerates a head's generated output and returns
+ * its ID. While it runs, another start for the same head does nothing.
+ */
+export type StartRegeneration = (
+  target: RegenerationSessionTarget
+) => Promise<string>;
+
+/** Whether a session regenerates a head's generated output now. */
+export type IsRegenerating = (head: RegenerationHead) => Promise<boolean>;
+
+/**
+ * How an evaluation meets the regeneration of generated output. One of a
+ * head that is new, or the hourly sweep's, starts it when the pull request
+ * calls for it. Any other, such as after a check completed, has no new output
+ * to regenerate and only waits for a regeneration under way.
+ */
+export type RegenerationAccess =
+  | { start: StartRegeneration }
+  | { isRunning: IsRegenerating };
 
 /** The settings that decide what the evaluation may do; see `readSettings`. */
 export type RenovateUpdateSettings = Pick<
@@ -73,94 +96,135 @@ export interface EvaluateRenovateUpdateOptions {
   reviewer: string;
   settings: RenovateUpdateSettings;
   log: Log;
+  /** The App's installation the repository belongs to. */
+  installationId: number;
   /**
-   * Runs the repository's generators when the pull request calls for it.
-   * Without it, the evaluation leaves the output as it is: one that the head
-   * did not change, such as a check's completion, has no new output to
-   * regenerate, and the push's evaluation already did.
+   * Starts the regeneration of generated output or waits for it. Only the
+   * session that just regenerated the output passes none.
    */
-  regeneration?: RepositorySandbox;
+  regeneration?: RegenerationAccess;
   precedentScanCache?: PrecedentScanCache;
   /** Replaced in tests. */
   jobs?: Partial<RenovateUpdateJobs>;
 }
 
-interface RegenerateOptions {
+interface RegenerationOptions {
   octokit: Octokit;
   owner: string;
   repo: string;
   pullNumber: number;
   reviewer: string;
-  dryRun: boolean;
+  installationId: number;
   log: Log;
-  regeneration: RepositorySandbox;
-  regenerate: typeof regenerateGeneratedOutput;
+  plan: typeof planRegeneration;
 }
 
 /**
- * Regenerates a pull request's generated output and logs the outcome of
- * each target, or the failure. Tells whether approval and auto-merge wait
- * for the push of the bot's commit.
+ * Starts the regeneration of a pull request's generated output when it calls
+ * for one, and tells whether it did.
  */
-const regenerateAndLog = async ({
-  octokit,
-  owner,
-  repo,
-  pullNumber,
-  reviewer,
-  dryRun,
-  log,
-  regeneration,
-  regenerate,
-}: RegenerateOptions): Promise<boolean> => {
-  const regenerationLog = withFields(log, {
-    job: "regenerate-generated-output",
-    pullRequest: pullNumber,
-    dryRun,
+const startRegeneration = async (
+  start: StartRegeneration,
+  {
+    octokit,
     owner,
     repo,
-  });
+    pullNumber,
+    reviewer,
+    installationId,
+    log,
+    plan,
+  }: RegenerationOptions
+): Promise<boolean> => {
+  let planned: PlannedRegeneration;
 
   try {
-    const result = await regenerate({
-      ...regeneration,
+    planned = await plan({
       botLogin: reviewer,
-      dryRun,
       octokit,
       owner,
       pullNumber,
       repo,
     });
-
-    const deferred = regenerationMovesHead(result);
-
-    for (const summary of summarizeRegenerationResult(result)) {
-      if (summary.status === "error") {
-        // The target's output stays as it is, like a regeneration that threw.
-        regenerationLog("error", "Generated output regeneration failed", {
-          ...summary,
-          evaluationDeferred: deferred,
-        });
-      } else {
-        regenerationLog(
-          summary.status === "failed" ? "warn" : "info",
-          "Generated output regeneration evaluated",
-          { ...summary, evaluationDeferred: deferred }
-        );
-      }
-    }
-
-    return deferred;
   } catch (error) {
     // The output stays as it is; the repository's CI tells whether it is
     // stale, and approval waits for CI.
-    regenerationLog(
+    log(
       "error",
       "Generated output regeneration failed",
       loggableFailure.safeParse(error).data
     );
 
     return false;
+  }
+
+  if (planned.status === "settled") {
+    for (const summary of summarizeRegenerationResult(planned.result)) {
+      log("info", "Generated output regeneration evaluated", {
+        ...summary,
+        evaluationDeferred: false,
+      });
+    }
+
+    return false;
+  }
+
+  const session = await start({ ...planned.work, installationId });
+  log("info", "Generated output regeneration started", {
+    session,
+    evaluationDeferred: true,
+    headSha: planned.work.headSha,
+    targets: planned.work.targets.map(({ name }) => name),
+  });
+
+  return true;
+};
+
+/** Tells whether a session regenerates the pull request's head now. */
+const isRegenerating = async (
+  isRunning: IsRegenerating,
+  { octokit, owner, repo, pullNumber, log }: RegenerationOptions
+): Promise<boolean> => {
+  const {
+    data: {
+      head: { sha: headSha },
+    },
+  } = await octokit.rest.pulls.get({ pull_number: pullNumber, owner, repo });
+
+  const running = await isRunning({ headSha, owner, pullNumber, repo });
+
+  if (running) {
+    log("info", "Generated output regeneration still running", {
+      evaluationDeferred: true,
+      headSha,
+    });
+  }
+
+  return running;
+};
+
+/**
+ * Tells whether approval and auto-merge wait for a regeneration: its session
+ * evaluates the pull request once it is done, or the push of its commit is
+ * evaluated.
+ */
+const waitsForRegeneration = async (
+  regeneration: RegenerationAccess,
+  options: RegenerationOptions
+): Promise<boolean> => {
+  try {
+    return await ("start" in regeneration
+      ? startRegeneration(regeneration.start, options)
+      : isRegenerating(regeneration.isRunning, options));
+  } catch (error) {
+    // A session may run all the same, so nothing is decided on the head; the
+    // next sweep evaluates it.
+    options.log("error", "Generated output regeneration failed", {
+      ...loggableFailure.safeParse(error).data,
+      evaluationDeferred: true,
+    });
+
+    return true;
   }
 };
 
@@ -243,15 +307,19 @@ export const startLintFixAndLog = async ({
 
 /**
  * Evaluates one Renovate pull request: minimizes the bot's questions about
- * release age exemptions that no longer ask for anything, syncs the Dev Container lock files
- * with the Features it bumps, regenerates the output of the generators it
- * updates, approves it when it is the same update a maintainer approved
- * elsewhere, then has it auto-merged when that is on and allowed. A head that
- * the bot commits to, or would in a dry run, is neither approved nor merged:
- * the commit's push is evaluated instead. The
- * auto-merge runs even when the approval did not, or auto-merge is off, to
- * take back a decision a new head made stale. In a dry run, each only logs
- * what it would do. Each logs its outcome and failure, and none throws.
+ * release age exemptions that no longer ask for anything, syncs the Dev
+ * Container lock files with the Features it bumps, starts the regeneration
+ * of the output of the generators it updates, approves it when it is the
+ * same update a maintainer approved elsewhere, then has it auto-merged when
+ * that is on and allowed.
+ *
+ * A head that the bot commits to, or would in a dry run, is neither approved
+ * nor merged: the commit's push is evaluated instead. Nor is one whose
+ * regeneration runs: its session evaluates the rest. The auto-merge runs even
+ * when the approval did not, or auto-merge is off, to take back a decision a
+ * new head made stale, and does only that while a regeneration it started
+ * runs. In a dry run, each only logs what it would do. Each logs its outcome
+ * and failure, and none throws.
  */
 export const evaluateRenovateUpdate = async ({
   octokit,
@@ -261,12 +329,13 @@ export const evaluateRenovateUpdate = async ({
   reviewer,
   settings: { dryRun, renovateAutoMerge },
   log,
+  installationId,
   regeneration,
   precedentScanCache,
   jobs: {
     minimizeOutdatedQuestions = minimizeOutdatedReleaseAgeQuestions,
     syncLockFile = syncDevContainerLockFile,
-    regenerate = regenerateGeneratedOutput,
+    planRegeneration: plan = planRegeneration,
     approve = approveEquivalentRenovateUpdate,
     autoMerge = autoMergeRenovateUpdate,
   } = {},
@@ -346,20 +415,55 @@ export const evaluateRenovateUpdate = async ({
     );
   }
 
+  const autoMergeLog = withFields(log, {
+    ...fields,
+    job: "auto-merge-renovate-update",
+  });
+
+  const autoMergeAndLog = async (withdrawOnly = false) => {
+    try {
+      const result = await autoMerge({
+        ...location,
+        enabled: renovateAutoMerge,
+        reviewer,
+        withdrawOnly,
+      });
+
+      // Every outcome, `disabled` included, so the logs tell why a pull
+      // request was not merged.
+      autoMergeLog(
+        result.status === "refused" ? "warn" : "info",
+        "Renovate update auto-merge evaluated",
+        summarizeAutoMergeResult(result)
+      );
+    } catch (error) {
+      autoMergeLog(
+        "error",
+        "Renovate update auto-merge failed",
+        loggableFailure.safeParse(error).data
+      );
+    }
+  };
+
   if (
     regeneration !== undefined &&
-    (await regenerateAndLog({
-      dryRun,
-      log,
+    (await waitsForRegeneration(regeneration, {
+      log: withFields(log, { ...fields, job: "regenerate-generated-output" }),
+      installationId,
       octokit,
       owner,
+      plan,
       pullNumber,
-      regenerate,
-      regeneration,
       repo,
       reviewer,
     }))
   ) {
+    // The bot's auto-merge of an earlier head would merge this one before
+    // its output is current. Any other evaluation found it on this head.
+    if ("start" in regeneration) {
+      await autoMergeAndLog(true);
+    }
+
     return;
   }
 
@@ -385,32 +489,7 @@ export const evaluateRenovateUpdate = async ({
     );
   }
 
-  const autoMergeLog = withFields(log, {
-    ...fields,
-    job: "auto-merge-renovate-update",
-  });
-
-  try {
-    const result = await autoMerge({
-      ...location,
-      enabled: renovateAutoMerge,
-      reviewer,
-    });
-
-    // Every outcome, `disabled` included, so the logs tell why a pull
-    // request was not merged.
-    autoMergeLog(
-      result.status === "refused" ? "warn" : "info",
-      "Renovate update auto-merge evaluated",
-      summarizeAutoMergeResult(result)
-    );
-  } catch (error) {
-    autoMergeLog(
-      "error",
-      "Renovate update auto-merge failed",
-      loggableFailure.safeParse(error).data
-    );
-  }
+  await autoMergeAndLog();
 };
 
 export interface EvaluateRenovateUpdatesEverywhereOptions {
@@ -419,67 +498,33 @@ export interface EvaluateRenovateUpdatesEverywhereOptions {
   settings: RenovateUpdateSettings;
   /** Only the pull requests from this branch, such as after a precedent merged. */
   headRef?: string;
-  /** Regenerates generated output in this sandbox; see `regeneration`. */
-  sandbox?: SandboxRunner;
+  regeneration: RegenerationAccess;
   /** Starts the lint fix of the pull requests whose checks failed. */
   startLintFix?: StartLintFix;
   /** Replaced in tests. */
   evaluate?: typeof evaluateRenovateUpdate;
   /** Replaced in tests. */
-  regenerate?: typeof regenerateGeneratedOutput;
-  /** Replaced in tests. */
   planFix?: typeof planLintFix;
 }
-
-/**
- * How many pull requests of one repository the sweep runs a sandbox for at
- * once. A regeneration's sandbox can live up to 690 seconds, of the 800 the
- * function running the sweep has, so one after another, a slow one would
- * leave the next too little time, every hour again. A sandbox that would no
- * longer stop within the function is not started at all
- * (`limitSandboxesToDeadline`).
- */
-export const SWEEP_SANDBOX_CONCURRENCY = 4;
-
-// Runs a task for each item, at most `limit` at once.
-const forEachConcurrently = async <T>(
-  items: readonly T[],
-  limit: number,
-  task: (item: T) => Promise<void>
-) => {
-  const queue = [...items];
-  await Promise.all(
-    Array.from({ length: Math.min(limit, queue.length) }, async () => {
-      for (let item = queue.shift(); item !== undefined; item = queue.shift()) {
-        // oxlint-disable-next-line no-await-in-loop -- one per worker at a time
-        await task(item);
-      }
-    })
-  );
-};
 
 /**
  * Runs {@link evaluateRenovateUpdate} on every open Renovate pull request in
  * the unarchived repositories the App is installed on. A repository that
  * fails is logged, and the others still run.
  *
- * With a sandbox, it first regenerates the generated output of a
- * repository's pull requests, a few at a time, then evaluates the rest one
- * at a time; a pull request whose head the regeneration moves, or would in a
- * dry run, is left to the push's evaluation. Pass a sandbox limited to the
- * function's deadline: the job leaves a pull request whose sandbox it
- * refuses to a later run. With `startLintFix`, it starts the lint fix of
- * those whose checks failed, which runs on its own.
+ * With `startLintFix`, it also starts the lint fix of those whose checks
+ * failed. Like the regeneration it starts, that runs on its own, and the
+ * commit of whichever is done first is a new head, which the other then
+ * leaves alone and which is evaluated on its push.
  */
 export const evaluateRenovateUpdatesEverywhere = async ({
   app,
   log,
   settings,
   headRef,
-  sandbox,
+  regeneration,
   startLintFix,
   evaluate = evaluateRenovateUpdate,
-  regenerate = regenerateGeneratedOutput,
   planFix = planLintFix,
 }: EvaluateRenovateUpdatesEverywhereOptions): Promise<void> => {
   const [repositories, reviewer] = await Promise.all([
@@ -512,71 +557,37 @@ export const evaluateRenovateUpdatesEverywhere = async ({
             .filter(({ user }) => isRenovate(user))
             .map(({ number }) => number);
 
-          const deferred = new Set<number>();
-
-          if (sandbox !== undefined) {
-            const repositorySandbox = {
-              createReadToken: () =>
-                createRepositoryReadToken(app, { installationId, repo }),
-              sandbox,
-            };
-
-            await forEachConcurrently(
-              renovatePulls,
-              SWEEP_SANDBOX_CONCURRENCY,
-              async (pullNumber) => {
-                if (
-                  await regenerateAndLog({
-                    dryRun: settings.dryRun,
-                    log: repositoryLog,
-                    regeneration: repositorySandbox,
-                    octokit,
-                    owner,
-                    pullNumber,
-                    regenerate,
-                    repo,
-                    reviewer,
-                  })
-                ) {
-                  deferred.add(pullNumber);
-                }
-              }
-            );
-          }
-
           // One at a time, so a repository with many updates does not burst.
           for (const pullNumber of renovatePulls) {
-            if (!deferred.has(pullNumber)) {
-              // The lint fix reads the checks of the head the regeneration
-              // leaves as it is.
-              if (startLintFix !== undefined) {
-                // oxlint-disable-next-line no-await-in-loop -- see above
-                await startLintFixAndLog({
-                  dryRun: settings.dryRun,
-                  log: repositoryLog,
-                  plan: planFix,
-                  start: startLintFix,
-                  installationId,
-                  octokit,
-                  owner,
-                  pullNumber,
-                  repo,
-                  reviewer,
-                });
-              }
-
+            if (startLintFix !== undefined) {
               // oxlint-disable-next-line no-await-in-loop -- see above
-              await evaluate({
+              await startLintFixAndLog({
+                dryRun: settings.dryRun,
                 log: repositoryLog,
+                plan: planFix,
+                start: startLintFix,
+                installationId,
                 octokit,
                 owner,
-                precedentScanCache,
                 pullNumber,
                 repo,
                 reviewer,
-                settings,
               });
             }
+
+            // oxlint-disable-next-line no-await-in-loop -- see above
+            await evaluate({
+              log: repositoryLog,
+              installationId,
+              octokit,
+              owner,
+              precedentScanCache,
+              pullNumber,
+              regeneration,
+              repo,
+              reviewer,
+              settings,
+            });
           }
         } catch (error) {
           repositoryLog("error", "Renovate update evaluation failed", {

@@ -14,15 +14,10 @@ import { createGitHubClient } from "@publira/github";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
-import { limitSandboxesToDeadline } from "#sandbox/runner.ts";
-import type {
-  Sandbox,
-  SandboxCommand,
-  SandboxOptions,
-  SandboxRunner,
-} from "#sandbox/runner.ts";
+import type { SandboxCommand, SessionSandbox } from "#sandbox/session.ts";
 
 import {
+  planRegeneration,
   REGENERATION_COMMIT_SUBJECT,
   regenerateGeneratedOutput,
   summarizeRegenerationResult,
@@ -32,9 +27,6 @@ import type { RegenerateGeneratedOutputResult } from "./regenerate-generated-out
 const BOT = "chachamaru-bot[bot]";
 const BRANCH = "renovate/buf";
 const repository = "/repos/publira/publira";
-
-// Where the job checks the pull request out in its sandbox.
-const SANDBOX_WORKTREE = "/tmp/repository";
 
 // Bytes that are not UTF-8, as in an image a generator writes.
 const IMAGE = Buffer.from([0x00, 0x01, 0xff, 0xfe, 0x0a]);
@@ -134,14 +126,13 @@ interface LocalSandboxOptions {
   root: string;
   origin: string;
   fetchExitCode?: number;
-  /** Fails to start the sandbox of a task that runs this command. */
+  /** Fails to run the script that has this in it. */
   refuse?: string;
 }
 
 /**
- * Sandboxes that run the job's commands on this machine, each in a
- * directory of its own, with a home of its own: the fetch reads the local
- * origin.
+ * A session's sandbox that runs the job's commands on this machine, in a
+ * directory of its own: the fetch reads the local origin.
  */
 const localSandbox = ({
   root,
@@ -149,88 +140,63 @@ const localSandbox = ({
   fetchExitCode = 0,
   refuse,
 }: LocalSandboxOptions) => {
+  const workspace = path.join(root, "sandbox");
   const commands: SandboxCommand[] = [];
-  const started: SandboxOptions[] = [];
+  mkdirSync(workspace);
 
-  const directoryOf = (index: number) =>
-    path.join(root, "sandbox", String(index));
+  const sandbox: SessionSandbox = {
+    denyNetwork: () => Promise.reject(new Error("The generators need it")),
+    run({ args = [], cmd, cwd, env, timeoutMs }) {
+      commands.push({ args, cmd, cwd, env, timeoutMs });
 
-  const createSandbox = (index: number): Sandbox => {
-    const worktree = path.join(directoryOf(index), "repository");
-    const home = path.join(directoryOf(index), "home");
-    mkdirSync(home, { recursive: true });
+      if (refuse !== undefined && args.some((arg) => arg.includes(refuse))) {
+        return Promise.reject(new Error("The sandbox stopped"));
+      }
 
-    const localize = (value: string) =>
-      value.replaceAll(SANDBOX_WORKTREE, worktree);
-
-    return {
-      run(command) {
-        commands.push(command);
-        const args = (command.args ?? []).map(localize);
-
-        if (
-          command.cmd === "git" &&
-          args.includes("fetch") &&
-          fetchExitCode !== 0
-        ) {
-          return Promise.resolve({
-            exitCode: fetchExitCode,
-            stderr: "fatal: repository not found",
-            stdout: "",
-          });
-        }
-
-        const result = spawnSync(
-          command.cmd,
-          args.map((arg) =>
-            arg.startsWith("https://github.com/") ? `file://${origin}` : arg
-          ),
-          {
-            cwd: command.cwd === undefined ? undefined : localize(command.cwd),
-            encoding: "utf-8",
-            env: { ...process.env, HOME: home, ...command.env },
-            maxBuffer: 64 * 1024 * 1024,
-          }
-        );
-
+      if (cmd === "git" && args.includes("fetch") && fetchExitCode !== 0) {
         return Promise.resolve({
-          exitCode: result.status ?? 1,
-          stderr: result.stderr,
-          stdout: result.stdout,
+          exitCode: fetchExitCode,
+          stderr: "fatal: repository not found",
+          stdout: "",
         });
-      },
-    };
-  };
+      }
 
-  const runner: SandboxRunner = (task, options) => {
-    const sandbox = createSandbox(started.length);
-    started.push(options);
+      const result = spawnSync(
+        cmd,
+        args.map((arg) =>
+          arg.startsWith("https://github.com/") ? `file://${origin}` : arg
+        ),
+        {
+          encoding: "utf-8",
+          env: { ...process.env, ...env },
+          maxBuffer: 64 * 1024 * 1024,
+          cwd,
+        }
+      );
 
-    if (refuse !== undefined) {
-      // The task's first script tells which target it regenerates.
-      const probe: Sandbox = {
-        ...sandbox,
-        run: (command) =>
-          command.cmd === "bash" &&
-          command.args?.some((arg) => arg.includes(refuse))
-            ? Promise.reject(new Error("Sandbox quota exceeded"))
-            : sandbox.run(command),
-      };
-
-      return task(probe);
-    }
-
-    return task(sandbox);
+      return Promise.resolve({
+        exitCode: result.status ?? 1,
+        stderr: result.stderr,
+        stdout: result.stdout,
+      });
+    },
+    worktree: workspace,
   };
 
   return {
     commands,
-    runner,
-    started: () => started.length,
-    // How long the sandbox may live, as the job asked.
-    timeoutMs: () => started.at(-1)?.timeoutMs,
-    // Where the first sandbox checked the head out.
-    worktree: path.join(directoryOf(0), "repository"),
+    sandbox,
+    // The names of the targets the job checked the head out for.
+    checkouts: () =>
+      commands
+        .flatMap(({ args = [] }) =>
+          args.includes("init")
+            ? [path.relative(workspace, path.dirname(args.at(-1) ?? ""))]
+            : []
+        )
+        .toSorted(),
+    // Where it checked the head out for a declaration without `targets`.
+    worktree: path.join(workspace, "default/repository"),
   };
 };
 
@@ -401,35 +367,32 @@ const treePaths = (github: ReturnType<typeof fakeGitHub>) =>
 
 const location = {
   botLogin: BOT,
-  // A public repository is fetched without a token.
-  createReadToken: () => Promise.reject(new Error("No token for a public one")),
   owner: "publira",
   pullNumber: 31,
   repo: "publira",
 };
 
-const run = (
-  github: ReturnType<typeof fakeGitHub>,
-  sandbox: ReturnType<typeof localSandbox>,
-  {
-    secondsLeft,
-    ...options
-  }: {
+// Plans the regeneration and, unless nothing is left to do, runs it.
+const run = async (
+  { octokit }: ReturnType<typeof fakeGitHub>,
+  { sandbox }: ReturnType<typeof localSandbox>,
+  options: {
     dryRun?: boolean;
     createReadToken?: () => Promise<string>;
-    /** How much of the function is left for the sandboxes. */
-    secondsLeft?: number;
   } = {}
-) =>
-  regenerateGeneratedOutput({
-    ...location,
-    ...options,
-    octokit: github.octokit,
-    sandbox:
-      secondsLeft === undefined
-        ? sandbox.runner
-        : limitSandboxesToDeadline(sandbox.runner, secondsLeft * 1000, () => 0),
-  });
+): Promise<RegenerateGeneratedOutputResult> => {
+  const planned = await planRegeneration({ ...location, octokit });
+
+  return planned.status === "settled"
+    ? planned.result
+    : regenerateGeneratedOutput(sandbox, planned.work, {
+        // A public repository is fetched without a token.
+        createReadToken: () =>
+          Promise.reject(new Error("No token for a public one")),
+        ...options,
+        octokit,
+      });
+};
 
 describe(regenerateGeneratedOutput, () => {
   let root: string;
@@ -620,7 +583,7 @@ describe(regenerateGeneratedOutput, () => {
       status: "skipped",
       reason,
     });
-    expect(sandbox.started()).toBe(0);
+    expect(sandbox.commands).toStrictEqual([]);
   });
 
   it("skips an invalid declaration", async () => {
@@ -631,19 +594,25 @@ describe(regenerateGeneratedOutput, () => {
       reason: expect.stringContaining(".chachamaru/regenerate.yml"),
       status: "skipped",
     });
-    expect(sandbox.started()).toBe(0);
+    expect(sandbox.commands).toStrictEqual([]);
   });
 
   it.each([
     [
       "the default limits",
       CONFIG,
-      { command: 120_000, sandbox: 450_000, setup: 120_000 },
+      { command: 120_000, setup: 120_000, total: 450_000 },
     ],
     [
       "the limits the declaration sets",
       `${CONFIG}setupTimeout: 200\ntimeout: 90\n`,
-      { command: 90_000, sandbox: 500_000, setup: 200_000 },
+      { command: 90_000, setup: 200_000, total: 500_000 },
+    ],
+    // The function that runs the session is stopped after 800 seconds.
+    [
+      "the largest limits a declaration can set",
+      `${CONFIG}setupTimeout: 240\ntimeout: 240\n`,
+      { command: 240_000, setup: 240_000, total: 690_000 },
     ],
   ])("runs the commands with %s", async (_, config, limits) => {
     const github = fakeGitHub({ config, fixture });
@@ -653,10 +622,9 @@ describe(regenerateGeneratedOutput, () => {
 
     // Every command's limit: the init, the fetch, and the checkout, the
     // setup command and the command, and the three commands of the read-back.
-    expect(sandbox.timeoutMs()).toBe(limits.sandbox);
     expect(
       sandbox.commands.reduce((total, { timeoutMs }) => total + timeoutMs, 0)
-    ).toBe(limits.sandbox);
+    ).toBe(limits.total);
     // The declared scripts, which run with the CI environment.
     expect(
       sandbox.commands
@@ -677,7 +645,7 @@ describe(regenerateGeneratedOutput, () => {
       reason: expect.stringMatching(/timeout and setupTimeout .* not 600/u),
       status: "skipped",
     });
-    expect(sandbox.started()).toBe(0);
+    expect(sandbox.commands).toStrictEqual([]);
   });
 
   it.each([
@@ -780,7 +748,7 @@ describe(regenerateGeneratedOutput, () => {
           },
         ],
       } satisfies RegenerateGeneratedOutputResult);
-      expect(sandbox.started()).toBe(2);
+      expect(sandbox.checkouts()).toStrictEqual(["codegen", "ios-packages"]);
       expect(treePaths(github)).toStrictEqual([
         "gen/api.txt",
         "gen/image.bin",
@@ -807,7 +775,7 @@ describe(regenerateGeneratedOutput, () => {
       await expect(run(github, sandbox)).resolves.toMatchObject({
         targets: [{ status: "committed", target: "ios-packages" }],
       });
-      expect(sandbox.started()).toBe(1);
+      expect(sandbox.checkouts()).toStrictEqual(["ios-packages"]);
       expect(treePaths(github)).toStrictEqual(["ios/Package.resolved"]);
     });
 
@@ -860,7 +828,7 @@ describe(regenerateGeneratedOutput, () => {
       await expect(run(github, sandbox)).resolves.toMatchObject({
         targets: [{ status: "committed", target: "ios-packages" }],
       });
-      expect(sandbox.started()).toBe(1);
+      expect(sandbox.checkouts()).toStrictEqual(["ios-packages"]);
       expect(treePaths(github)).toStrictEqual(["ios/Package.resolved"]);
     });
 
@@ -888,7 +856,7 @@ describe(regenerateGeneratedOutput, () => {
           { status: "would-commit", target: "ios-packages" },
         ],
       });
-      expect(sandbox.started()).toBe(2);
+      expect(sandbox.checkouts()).toStrictEqual(["codegen", "ios-packages"]);
     });
 
     it("names a target whose output is current as completed", async () => {
@@ -912,7 +880,7 @@ describe(regenerateGeneratedOutput, () => {
       });
     });
 
-    it("commits one target's output when another's sandbox fails", async () => {
+    it("commits one target's output when another's command could not run", async () => {
       const github = fakeGitHub({ changed: both, config: targets(), fixture });
 
       const sandbox = localSandbox({
@@ -925,7 +893,7 @@ describe(regenerateGeneratedOutput, () => {
         targets: [
           { status: "committed", target: "codegen" },
           {
-            error: "Sandbox quota exceeded",
+            error: "The sandbox stopped",
             status: "error",
             target: "ios-packages",
           },
@@ -933,33 +901,58 @@ describe(regenerateGeneratedOutput, () => {
       });
     });
 
-    it("leaves a target whose sandbox would outlive the function to a later run", async () => {
-      const github = fakeGitHub({ changed: both, config: targets(), fixture });
+    it("runs no target's code until every fetch, which has the token, is done", async () => {
+      const github = fakeGitHub({
+        changed: both,
+        config: targets(),
+        private: true,
+        fixture,
+      });
+
       const sandbox = localSandbox({ origin: fixture.origin, root });
 
-      // codegen's sandbox may live 450 seconds, and ios-packages' 330.
-      await expect(
-        run(github, sandbox, { secondsLeft: 400 })
-      ).resolves.toMatchObject({
-        targets: [
-          {
-            reason:
-              "400 seconds are left of the function, too few for a sandbox of 450 seconds and 60 more for the writes after it",
-            status: "skipped",
-            target: "codegen",
-          },
-          { status: "committed", target: "ios-packages" },
-        ],
+      await run(github, sandbox, {
+        createReadToken: () => Promise.resolve("read-token"),
+        dryRun: true,
       });
-      expect(sandbox.started()).toBe(1);
-      // The commit does not name the target as completed.
-      expect(
-        github.writes.find(({ route }) => route.endsWith("/git/commits"))?.body
-      ).toMatchObject({
-        message: expect.stringMatching(
-          /\n\nRegenerated-target: ios-packages$/u
+
+      const commands = sandbox.commands.map(({ args = [], env }) => ({
+        isDeclared: env?.CI === "true",
+        isFetch: args.includes("fetch"),
+      }));
+
+      expect(commands.filter(({ isFetch }) => isFetch)).toHaveLength(2);
+      expect(commands.findLastIndex(({ isFetch }) => isFetch)).toBeLessThan(
+        commands.findIndex(({ isDeclared }) => isDeclared)
+      );
+    });
+
+    it("runs each target in a home of its own", async () => {
+      const github = fakeGitHub({
+        changed: both,
+        config: targets(
+          PINS.replace(
+            /command: .*/u,
+            'command: mkdir ios && ls "$HOME/.local/bin" > ios/tools.txt'
+          )
         ),
+        fixture,
       });
+
+      const sandbox = localSandbox({ origin: fixture.origin, root });
+
+      await run(github, sandbox, { dryRun: true });
+
+      // The other target installed its generator elsewhere.
+      expect(
+        readFileSync(
+          path.join(
+            sandbox.sandbox.worktree,
+            "ios-packages/repository/ios/tools.txt"
+          ),
+          "utf-8"
+        )
+      ).toBe("");
     });
 
     it("skips a target whose workflow the head lacks", async () => {
@@ -986,7 +979,12 @@ describe(regenerateGeneratedOutput, () => {
           },
         ],
       });
-      expect(sandbox.started()).toBe(1);
+      expect(
+        sandbox.commands.some(
+          ({ cwd, env }) =>
+            env?.CI === "true" && cwd?.includes("ios-packages") === true
+        )
+      ).toBeFalsy();
     });
   });
 
@@ -1028,7 +1026,7 @@ describe(regenerateGeneratedOutput, () => {
       sandbox.commands.find(({ args }) => args?.includes("fetch"))?.args
     ).toStrictEqual([
       "-C",
-      SANDBOX_WORKTREE,
+      sandbox.worktree,
       "fetch",
       "--quiet",
       "--depth=1",

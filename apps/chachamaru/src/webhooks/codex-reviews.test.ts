@@ -34,7 +34,7 @@ const setup = ({
   const log = vi.fn<Log>();
 
   return {
-    context: { deadline: 0, app, log },
+    context: { app, log },
     handlers: createCodexReviewHandlers({
       approve,
       readSettings: () => ({ dryRun, renovateAutoMerge: false }),

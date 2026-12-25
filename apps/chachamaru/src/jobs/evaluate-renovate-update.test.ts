@@ -1,11 +1,8 @@
-import { setTimeout as sleep } from "node:timers/promises";
-
 import { createGitHubClient } from "@publira/github";
 import type { GitHubApp } from "@publira/github";
 import { describe, expect, it, vi } from "vitest";
 
 import type { Log } from "#runtime/log.ts";
-import type { SandboxRunner } from "#sandbox/runner.ts";
 
 import type { planLintFix } from "./apply-lint-fixes.ts";
 import type { approveEquivalentRenovateUpdate } from "./approve-equivalent-renovate-update.ts";
@@ -14,15 +11,16 @@ import {
   evaluateRenovateUpdate,
   evaluateRenovateUpdatesEverywhere,
   startLintFixAndLog,
-  SWEEP_SANDBOX_CONCURRENCY,
 } from "./evaluate-renovate-update.ts";
 import type {
-  RepositorySandbox,
+  IsRegenerating,
+  RegenerationAccess,
   RenovateUpdateSettings,
+  StartRegeneration,
 } from "./evaluate-renovate-update.ts";
 import type { minimizeOutdatedReleaseAgeQuestions } from "./exempt-release-age-violations.ts";
 import type { StartLintFix } from "./lint-fix-session.ts";
-import type { regenerateGeneratedOutput } from "./regenerate-generated-output.ts";
+import type { planRegeneration } from "./regenerate-generated-output.ts";
 import type { syncDevContainerLockFile } from "./sync-devcontainer-lock-file.ts";
 
 const BOT = "chachamaru-bot[bot]";
@@ -45,28 +43,30 @@ const setup = ({
       reason: "the pull request changes no Dev Container configuration",
       status: "skipped" as const,
     }),
-  regeneration = () =>
+  plan = () =>
     Promise.resolve({
-      headSha: HEAD,
-      reason: "the base branch has no .chachamaru/regenerate.yml",
-      status: "skipped" as const,
+      result: {
+        headSha: HEAD,
+        reason: "the base branch has no .chachamaru/regenerate.yml",
+        status: "skipped" as const,
+      },
+      status: "settled" as const,
     }),
   minimize = () => Promise.resolve(0),
-  sandbox,
+  regeneration,
 }: {
   minimize?: typeof minimizeOutdatedReleaseAgeQuestions;
   approval?: typeof approveEquivalentRenovateUpdate;
   merge?: typeof autoMergeRenovateUpdate;
   sync?: typeof syncDevContainerLockFile;
-  regeneration?: typeof regenerateGeneratedOutput;
-  /** Lets the evaluation regenerate. */
-  sandbox?: RepositorySandbox;
+  plan?: typeof planRegeneration;
+  regeneration?: RegenerationAccess;
 } = {}) => {
   const minimizeOutdatedQuestions =
     vi.fn<typeof minimizeOutdatedReleaseAgeQuestions>(minimize);
 
   const syncLockFile = vi.fn<typeof syncDevContainerLockFile>(sync);
-  const regenerate = vi.fn<typeof regenerateGeneratedOutput>(regeneration);
+  const planOutput = vi.fn<typeof planRegeneration>(plan);
   const approve = vi.fn<typeof approveEquivalentRenovateUpdate>(approval);
   const autoMerge = vi.fn<typeof autoMergeRenovateUpdate>(merge);
   const log = vi.fn<Log>();
@@ -76,22 +76,26 @@ const setup = ({
     autoMerge,
     log,
     minimizeOutdatedQuestions,
-    regenerate,
+    planOutput,
     syncLockFile,
     run: (settings: Partial<RenovateUpdateSettings> = {}) =>
       evaluateRenovateUpdate({
         log,
+        regeneration,
         jobs: {
           approve,
           autoMerge,
           minimizeOutdatedQuestions,
-          regenerate,
           syncLockFile,
+          planRegeneration: planOutput,
         },
-        octokit: createGitHubClient(),
+        installationId: 1,
+        // Answers with the pull request.
+        octokit: createGitHubClient({
+          fetch: () => Promise.resolve(Response.json({ head: { sha: HEAD } })),
+        }),
         owner: "publira",
         pullNumber: 31,
-        regeneration: sandbox,
         repo: "agents",
         reviewer: BOT,
         settings: {
@@ -103,10 +107,28 @@ const setup = ({
   };
 };
 
-const regeneration: RepositorySandbox = {
-  createReadToken: () => Promise.resolve("read-token"),
-  sandbox: () => Promise.reject(new Error("The job is replaced")),
+const REGENERATION = {
+  branch: "renovate/buf",
+  headSha: HEAD,
+  owner: "publira",
+  private: false,
+  pullNumber: 31,
+  repo: "agents",
+  targets: [
+    {
+      command: "buf generate",
+      name: "codegen",
+      paths: ["gen/**"],
+      setup: [],
+      setupTimeout: 120,
+      timeout: 120,
+      triggers: ["buf.gen.yaml"],
+    },
+  ],
 };
+
+const planned: typeof planRegeneration = () =>
+  Promise.resolve({ status: "planned", work: REGENERATION });
 
 describe(evaluateRenovateUpdate, () => {
   it("minimizes the release age questions that no longer ask for anything", async () => {
@@ -243,32 +265,33 @@ describe(evaluateRenovateUpdate, () => {
     expect(autoMerge).toHaveBeenCalledOnce();
   });
 
-  it("leaves the generated output alone without a sandbox", async () => {
-    const { approve, regenerate, run } = setup();
+  it("evaluates the rest once the generated output is regenerated", async () => {
+    const { approve, planOutput, run } = setup();
 
     await run();
 
-    expect(regenerate).not.toHaveBeenCalled();
+    expect(planOutput).not.toHaveBeenCalled();
     expect(approve).toHaveBeenCalledOnce();
   });
 
-  it("regenerates the generated output before it approves", async () => {
-    const { approve, log, regenerate, run } = setup({ sandbox: regeneration });
+  it("goes on when the pull request calls for no regeneration", async () => {
+    const start = vi.fn<StartRegeneration>();
+
+    const { approve, log, planOutput, run } = setup({
+      regeneration: { start },
+    });
 
     await run({ dryRun: true });
 
-    expect(regenerate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        ...regeneration,
-        botLogin: BOT,
-        dryRun: true,
-        pullNumber: 31,
-      })
+    expect(planOutput).toHaveBeenCalledWith(
+      expect.objectContaining({ botLogin: BOT, pullNumber: 31 })
     );
+    expect(start).not.toHaveBeenCalled();
     expect(log).toHaveBeenCalledWith(
       "info",
       "Generated output regeneration evaluated",
       expect.objectContaining({
+        dryRun: true,
         evaluationDeferred: false,
         job: "regenerate-generated-output",
         modelInvoked: false,
@@ -278,56 +301,77 @@ describe(evaluateRenovateUpdate, () => {
     expect(approve).toHaveBeenCalledOnce();
   });
 
-  it.each([
-    {
-      commitSha: "regenerated",
-      ignoredPaths: [],
-      paths: ["gen/api.pb.go"],
-      status: "committed" as const,
-      target: "codegen",
-    },
-    {
-      ignoredPaths: [],
-      paths: ["gen/api.pb.go"],
-      status: "would-commit" as const,
-      target: "codegen",
-    },
-    {
-      ignoredPaths: [],
-      paths: ["gen/api.pb.go"],
-      status: "head-moved" as const,
-      target: "codegen",
-    },
-  ])("leaves a head the regeneration $status to the push", async (target) => {
+  it("leaves a head to the regeneration it starts, but for a stale auto-merge", async () => {
+    const start = vi.fn<StartRegeneration>(() => Promise.resolve("session-1"));
+
     const { approve, autoMerge, log, run } = setup({
-      regeneration: () =>
-        Promise.resolve({
-          headSha: HEAD,
-          status: "evaluated" as const,
-          targets: [target],
-        }),
-      sandbox: regeneration,
+      plan: planned,
+      regeneration: { start },
+    });
+
+    await run();
+
+    expect(start).toHaveBeenCalledExactlyOnceWith({
+      ...REGENERATION,
+      installationId: 1,
+    });
+    expect(log).toHaveBeenCalledWith(
+      "info",
+      "Generated output regeneration started",
+      expect.objectContaining({
+        evaluationDeferred: true,
+        headSha: HEAD,
+        session: "session-1",
+        targets: ["codegen"],
+      })
+    );
+    expect(approve).not.toHaveBeenCalled();
+    expect(autoMerge).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ withdrawOnly: true })
+    );
+  });
+
+  it("decides nothing on a head whose regeneration did not start", async () => {
+    const { approve, autoMerge, log, run } = setup({
+      plan: planned,
+      regeneration: { start: () => Promise.reject(new Error("Server Error")) },
     });
 
     await run();
 
     expect(log).toHaveBeenCalledWith(
-      "info",
-      "Generated output regeneration evaluated",
+      "error",
+      "Generated output regeneration failed",
       expect.objectContaining({
+        error: "Server Error",
         evaluationDeferred: true,
-        paths: ["gen/api.pb.go"],
-        status: target.status,
-        target: "codegen",
       })
     );
     expect(approve).not.toHaveBeenCalled();
-    expect(autoMerge).not.toHaveBeenCalled();
+    expect(autoMerge).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ withdrawOnly: true })
+    );
   });
 
-  it("does not regenerate a head the lock file sync commits to", async () => {
-    const { regenerate, run } = setup({
-      sandbox: regeneration,
+  it("goes on when the regeneration could not be planned", async () => {
+    const { approve, log, run } = setup({
+      plan: () => Promise.reject(new Error("Server Error")),
+      regeneration: { start: vi.fn<StartRegeneration>() },
+    });
+
+    await run();
+
+    expect(log).toHaveBeenCalledWith(
+      "error",
+      "Generated output regeneration failed",
+      expect.objectContaining({ error: "Server Error" })
+    );
+    expect(approve).toHaveBeenCalledOnce();
+  });
+
+  it("plans no regeneration of a head the lock file sync commits to", async () => {
+    const { planOutput, run } = setup({
+      regeneration: { start: vi.fn<StartRegeneration>() },
       sync: () =>
         Promise.resolve({
           headSha: HEAD,
@@ -338,106 +382,58 @@ describe(evaluateRenovateUpdate, () => {
 
     await run();
 
-    expect(regenerate).not.toHaveBeenCalled();
+    expect(planOutput).not.toHaveBeenCalled();
   });
 
-  it("warns of a failed regeneration and still evaluates", async () => {
-    const { approve, log, run } = setup({
-      regeneration: () =>
-        Promise.resolve({
-          headSha: HEAD,
-          status: "evaluated" as const,
-          targets: [
-            {
-              exitCode: 1,
-              output: "buf: plugin not found",
-              status: "failed" as const,
-              step: "command" as const,
-              target: "codegen",
-            },
-          ],
-        }),
-      sandbox: regeneration,
+  it("neither approves nor merges a head while its regeneration runs", async () => {
+    const isRunning = vi.fn<IsRegenerating>(() => Promise.resolve(true));
+
+    const { approve, autoMerge, log, planOutput, run } = setup({
+      regeneration: { isRunning },
     });
 
     await run();
 
-    expect(log).toHaveBeenCalledWith(
-      "warn",
-      "Generated output regeneration evaluated",
-      expect.objectContaining({
-        evaluationDeferred: false,
-        output: "buf: plugin not found",
-        step: "command",
-        target: "codegen",
-      })
-    );
-    expect(approve).toHaveBeenCalledOnce();
-  });
-
-  it("logs each target, and waits for the commit of one beside another's failure", async () => {
-    const { approve, log, run } = setup({
-      regeneration: () =>
-        Promise.resolve({
-          headSha: HEAD,
-          status: "evaluated" as const,
-          targets: [
-            {
-              commitSha: "regenerated",
-              ignoredPaths: [],
-              paths: ["gen/api.pb.go"],
-              status: "committed" as const,
-              target: "codegen",
-            },
-            {
-              error: "Sandbox quota exceeded",
-              status: "error" as const,
-              target: "ios-packages",
-            },
-          ],
-        }),
-      sandbox: regeneration,
+    expect(isRunning).toHaveBeenCalledExactlyOnceWith({
+      headSha: HEAD,
+      owner: "publira",
+      pullNumber: 31,
+      repo: "agents",
     });
-
-    await run();
-
     expect(log).toHaveBeenCalledWith(
       "info",
-      "Generated output regeneration evaluated",
-      expect.objectContaining({
-        commit: "regenerated",
-        evaluationDeferred: true,
-        status: "committed",
-        target: "codegen",
-      })
+      "Generated output regeneration still running",
+      expect.objectContaining({ evaluationDeferred: true, headSha: HEAD })
     );
-    expect(log).toHaveBeenCalledWith(
-      "error",
-      "Generated output regeneration failed",
-      expect.objectContaining({
-        error: "Sandbox quota exceeded",
-        evaluationDeferred: true,
-        status: "error",
-        target: "ios-packages",
-      })
-    );
+    expect(planOutput).not.toHaveBeenCalled();
     expect(approve).not.toHaveBeenCalled();
+    expect(autoMerge).not.toHaveBeenCalled();
   });
 
-  it("logs a regeneration that threw and still evaluates", async () => {
-    const { approve, log, run } = setup({
-      regeneration: () => Promise.reject(new Error("Sandbox quota exceeded")),
-      sandbox: regeneration,
+  it("evaluates a head that no regeneration runs on", async () => {
+    const { approve, autoMerge, run } = setup({
+      regeneration: { isRunning: () => Promise.resolve(false) },
     });
 
     await run();
 
-    expect(log).toHaveBeenCalledWith(
-      "error",
-      "Generated output regeneration failed",
-      expect.objectContaining({ error: "Sandbox quota exceeded" })
-    );
     expect(approve).toHaveBeenCalledOnce();
+    expect(autoMerge).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ withdrawOnly: false })
+    );
+  });
+
+  it("decides nothing when it cannot tell whether a regeneration runs", async () => {
+    const { approve, autoMerge, run } = setup({
+      regeneration: {
+        isRunning: () => Promise.reject(new Error("Server Error")),
+      },
+    });
+
+    await run();
+
+    expect(approve).not.toHaveBeenCalled();
+    expect(autoMerge).not.toHaveBeenCalled();
   });
 
   it("approves, then decides on auto-merge as configured", async () => {
@@ -738,9 +734,6 @@ describe(startLintFixAndLog, () => {
   });
 });
 
-const sandbox: SandboxRunner = () =>
-  Promise.reject(new Error("The evaluation is replaced"));
-
 // An App installed on publira/agents, whose open pull requests are `pulls`.
 const fakeApp = (pulls: readonly { number: number; user: object }[]) => {
   const requests: string[] = [];
@@ -799,104 +792,64 @@ const fakeApp = (pulls: readonly { number: number; user: object }[]) => {
 
 const settings = { dryRun: false, renovateAutoMerge: true };
 
-// Regenerates nothing but #33, which it commits to, after a moment.
-const regenerateSlowly = (state: { running: number; mostRunning: number }) =>
-  vi.fn<typeof regenerateGeneratedOutput>(async ({ pullNumber }) => {
-    state.running += 1;
-    state.mostRunning = Math.max(state.mostRunning, state.running);
-    await sleep(5);
-    state.running -= 1;
-
-    return pullNumber === 33
-      ? {
-          headSha: HEAD,
-          status: "evaluated" as const,
-          targets: [
-            {
-              commitSha: "regenerated",
-              ignoredPaths: [],
-              paths: ["gen/api.pb.go"],
-              status: "committed" as const,
-              target: "default",
-            },
-          ],
-        }
-      : {
-          headSha: HEAD,
-          reason:
-            "Renovate's commits change no file that calls for a regeneration",
-          status: "skipped" as const,
-        };
-  });
-
-const pullNumbers = [31, 32, 33, 34, 35, 36];
-
-const sweepWithSandbox = async () => {
-  const { app } = fakeApp([
-    ...pullNumbers.map((number) => ({ number, user: renovate })),
-    { number: 40, user: maintainer },
-  ]);
-
-  const state = { mostRunning: 0, running: 0 };
-  const regenerate = regenerateSlowly(state);
-
-  // The lint check fails on #35 only.
-  const planFix = vi.fn<typeof planLintFix>(({ pullNumber }) =>
-    Promise.resolve(
-      pullNumber === 35
-        ? {
-            status: "planned" as const,
-            target: { ...LINT_FIX_TARGET, pullNumber },
-          }
-        : {
-            result: {
-              headSha: HEAD,
-              reason: "no check on the head failed",
-              status: "skipped" as const,
-            },
-            status: "settled" as const,
-          }
-    )
-  );
-
-  const startLintFix = vi.fn<StartLintFix>(() => Promise.resolve("session-1"));
-
-  const evaluate = vi.fn<typeof evaluateRenovateUpdate>(() =>
-    Promise.resolve()
-  );
-
-  const log = vi.fn<Log>();
-
-  await evaluateRenovateUpdatesEverywhere({
-    app,
-    evaluate,
-    log,
-    planFix,
-    regenerate,
-    sandbox,
-    settings,
-    startLintFix,
-  });
-
-  return { evaluate, log, planFix, regenerate, startLintFix, state };
+const regeneration: RegenerationAccess = {
+  start: () => Promise.reject(new Error("The evaluation is replaced")),
 };
 
 describe(evaluateRenovateUpdatesEverywhere, () => {
-  it("starts the lint fix of the heads the regeneration did not move", async () => {
-    const { evaluate, planFix, startLintFix } = await sweepWithSandbox();
+  it("starts the lint fix of the heads that call for it and evaluates each", async () => {
+    const { app } = fakeApp([
+      { number: 31, user: renovate },
+      { number: 32, user: renovate },
+      { number: 40, user: maintainer },
+    ]);
 
-    expect(
-      planFix.mock.calls.map(([options]) => options.pullNumber)
-    ).toStrictEqual([31, 32, 34, 35, 36]);
+    // The lint check fails on #32 only.
+    const planFix = vi.fn<typeof planLintFix>(({ pullNumber }) =>
+      Promise.resolve(
+        pullNumber === 32
+          ? {
+              status: "planned" as const,
+              target: { ...LINT_FIX_TARGET, pullNumber },
+            }
+          : {
+              result: {
+                headSha: HEAD,
+                reason: "no check on the head failed",
+                status: "skipped" as const,
+              },
+              status: "settled" as const,
+            }
+      )
+    );
+
+    const startLintFix = vi.fn<StartLintFix>(() =>
+      Promise.resolve("session-1")
+    );
+
+    const evaluate = vi.fn<typeof evaluateRenovateUpdate>(() =>
+      Promise.resolve()
+    );
+
+    await evaluateRenovateUpdatesEverywhere({
+      app,
+      evaluate,
+      planFix,
+      regeneration,
+      settings,
+      startLintFix,
+      log: vi.fn<Log>(),
+    });
+
     expect(startLintFix).toHaveBeenCalledExactlyOnceWith({
       ...LINT_FIX_TARGET,
       installationId: 1,
-      pullNumber: 35,
+      pullNumber: 32,
     });
     // The evaluation goes on: approval refuses a head with a failed check.
     expect(
       evaluate.mock.calls.map(([options]) => options.pullNumber)
-    ).toStrictEqual([31, 32, 34, 35, 36]);
+    ).toStrictEqual([31, 32]);
   });
 
   it("evaluates the open Renovate pull requests from the branch", async () => {
@@ -910,15 +863,20 @@ describe(evaluateRenovateUpdatesEverywhere, () => {
     );
 
     const log = vi.fn<Log>();
+    const planFix = vi.fn<typeof planLintFix>();
 
     await evaluateRenovateUpdatesEverywhere({
       headRef: "renovate/turbo-monorepo",
       app,
       evaluate,
       log,
+      planFix,
+      regeneration,
       settings,
     });
 
+    // Without a way to start it, no lint fix is planned.
+    expect(planFix).not.toHaveBeenCalled();
     expect(evaluate).toHaveBeenCalledOnce();
 
     const [options] = evaluate.mock.calls[0] ?? [];
@@ -926,82 +884,17 @@ describe(evaluateRenovateUpdatesEverywhere, () => {
 
     expect(log).toHaveBeenCalledWith("info", "line", { installation: 1 });
     expect(options).toMatchObject({
+      installationId: 1,
       owner: "publira",
       precedentScanCache: expect.any(Object),
       pullNumber: 31,
       repo: "agents",
       reviewer: BOT,
+      regeneration,
       settings,
     });
     expect(requests).toContain(
       "/repos/publira/agents/pulls?head=publira%3Arenovate%2Fturbo-monorepo&per_page=100&state=open"
     );
-  });
-
-  it("leaves the generated output alone without a sandbox", async () => {
-    const { app } = fakeApp([{ number: 31, user: renovate }]);
-
-    const evaluate = vi.fn<typeof evaluateRenovateUpdate>(() =>
-      Promise.resolve()
-    );
-
-    const regenerate = vi.fn<typeof regenerateGeneratedOutput>();
-    const planFix = vi.fn<typeof planLintFix>();
-
-    await evaluateRenovateUpdatesEverywhere({
-      app,
-      evaluate,
-      planFix,
-      regenerate,
-      settings,
-      log: vi.fn<Log>(),
-    });
-
-    expect(regenerate).not.toHaveBeenCalled();
-    expect(planFix).not.toHaveBeenCalled();
-    expect(evaluate.mock.calls[0]?.[0].regeneration).toBeUndefined();
-  });
-
-  it("regenerates a few pull requests of a repository at a time", async () => {
-    const { regenerate, state } = await sweepWithSandbox();
-
-    expect(
-      regenerate.mock.calls.map(([options]) => options.pullNumber)
-    ).toStrictEqual(pullNumbers);
-    expect(regenerate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        botLogin: BOT,
-        createReadToken: expect.any(Function),
-        dryRun: false,
-        owner: "publira",
-        repo: "agents",
-        sandbox,
-      })
-    );
-    expect(state.mostRunning).toBe(SWEEP_SANDBOX_CONCURRENCY);
-  });
-
-  it("then evaluates the pull requests the regeneration did not move", async () => {
-    const { evaluate, log } = await sweepWithSandbox();
-
-    expect(log).toHaveBeenCalledWith(
-      "info",
-      "Generated output regeneration evaluated",
-      expect.objectContaining({
-        evaluationDeferred: true,
-        installation: 1,
-        job: "regenerate-generated-output",
-        pullRequest: 33,
-      })
-    );
-    // The bot's commit moved the head of #33; its push is evaluated.
-    expect(
-      evaluate.mock.calls.map(([options]) => options.pullNumber)
-    ).toStrictEqual([31, 32, 34, 35, 36]);
-    expect(
-      evaluate.mock.calls.every(
-        ([options]) => options.regeneration === undefined
-      )
-    ).toBeTruthy();
   });
 });
