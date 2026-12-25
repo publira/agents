@@ -107,6 +107,16 @@ export {
   setIssueType,
 } from "./issue-metadata.ts";
 
+export type { IssueClaim, IssueTimelineEntry } from "./issue-claim.ts";
+
+export {
+  getIssueClaim,
+  hasOpenClosingPullRequest,
+  listAssignedIssues,
+  listIssueTimeline,
+  releaseIssueClaim,
+} from "./issue-claim.ts";
+
 export type { RepositoryLabelState } from "./label.ts";
 
 export {

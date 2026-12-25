@@ -174,10 +174,14 @@ const unless = async <T>(
 // Deleted, or in a repository without issues, or not visible to the App.
 const GONE = new Set([404, 410]);
 
-const unlessGone = <T>(read: () => Promise<T>): Promise<T | undefined> =>
+/** Reads, or returns `undefined` when what is read is gone. */
+export const unlessGone = <T>(read: () => Promise<T>): Promise<T | undefined> =>
   unless(GONE, read);
 
-const isSameRepository = (a: RepositoryName, b: RepositoryName) =>
+export const isSameRepository = (
+  a: RepositoryName,
+  b: RepositoryName
+): boolean =>
   a.owner.toLowerCase() === b.owner.toLowerCase() &&
   a.repo.toLowerCase() === b.repo.toLowerCase();
 

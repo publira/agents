@@ -286,6 +286,27 @@ export {
   evaluateSquashCheckScope,
 } from "./squash-commit.ts";
 
+export type {
+  ClaimedIssue,
+  ClaimTimelineEntry,
+  StaleClaimInput,
+  StaleClaimRequest,
+  StaleClaimVerdict,
+} from "./stale-claim.ts";
+
+export {
+  CLAIMED_ISSUE_STATUS,
+  evaluateStaleClaim,
+  mayBeStaleClaim,
+  RELEASED_ISSUE_STATUS,
+  STALE_CLAIM_ANSWER_DAYS,
+  STALE_CLAIM_DAYS,
+  staleClaimAskedComment,
+  staleClaimAskedMarker,
+  staleClaimReleasedComment,
+  staleClaimReleasedMarker,
+} from "./stale-claim.ts";
+
 export type { TrailerTrimVerdict } from "./trailer-trim.ts";
 
 export { evaluateTrailerTrim } from "./trailer-trim.ts";

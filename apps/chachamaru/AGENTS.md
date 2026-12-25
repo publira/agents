@@ -167,6 +167,12 @@ Nothing records that metadata was left empty on purpose. Metadata that may stay 
 
 GitHub clears an issue's field values when it is sent an empty list of them, even by the request that adds values, and the `PUT` request replaces all of them. Write them only through `addIssueFieldValues`.
 
+### Stale claims
+
+The job that releases the issues nobody works on (`src/jobs/release-stale-claims.ts`) decides with `evaluateStaleClaim` in `@publira/maintenance-policies`. GitHub's timeline has no entry for a change of an issue's status, which only the issue's last update shows, and that update does not say who made it. Whatever the timeline does not explain therefore counts as activity, and only the bot's own comments on the claim, recognized by their markers, do not. A new comment of this job needs a marker that `isClaimComment` knows, or it answers the bot's own question. A mention adds entries on behalf of whoever is mentioned (`PASSIVE_EVENTS`), which are no activity either.
+
+Read the issue after its timeline and its pull requests, so that its last update shows what those reads missed. The bot releases an issue only on a day a comment named. Keep `mayBeStaleClaim`, which only the listing decides, wide enough that an issue the bot asked about comes up again on that day.
+
 ### Review size
 
 The job that labels a pull request's review size (`src/jobs/label-review-size.ts`) and the endpoint that scores a diff before there is one (`src/endpoints/review-size.ts`) have to agree on the same changes, so keep whatever decides a score in `review-size.ts` of `@publira/maintenance-policies`. What a repository's files weigh is the repository's own to declare, in `.chachamaru/review-size.yml`: do not add a path or a coefficient of one repository to the bot. Both read the file from the default branch through `readReviewSizeConfig` (`src/jobs/review-size-config.ts`), and score nothing without a valid one, never with a fallback. The labels' thresholds stay in the bot, so that a label means the same in every repository.
