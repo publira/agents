@@ -66,7 +66,7 @@ A session is started through `startSession` (`agent/lib/start-session.ts`), from
 
 A hook runs the job. `agent/hooks/model-free-jobs.ts` runs the regeneration and the skills update on `turn.started`, before the first model call, and ends the session, so none is made. Add a job that needs no model there. The work of one hook event runs in one Vercel Function, so its commands' timeouts together have to stay well within 800 seconds; `MAX_REGENERATION_SECONDS` keeps a regeneration's to that. eve does not run a hook again that a stopped function cut off, so each hook ends a session that reaches the model without what `turn.started` does, and `startSession` ends one that settled its turn but never ended before it starts the same work again.
 
-Approval and auto-merge must not run on a head whose output may be out of date. The evaluation that starts a regeneration therefore stops, its session evaluates the rest (`regenerateAndEvaluate`), and any other evaluation asks whether the head's session runs (`isRegenerating`). Pass every evaluation one of the two, except the session's own.
+Approval and auto-merge must not run on a head whose output may be out of date. The evaluation that starts a regeneration therefore stops, its session evaluates the rest (`regenerateAndEvaluate`), and any other evaluation asks whether the head's session runs (`isRegenerating`). Each decides only on the head whose regeneration it looked at, since one pushed meanwhile may have a regeneration of its own: approval and auto-merge get that `headSha` and leave any other head alone.
 
 `agent/sandbox.ts` defines the sandbox, which eve opens only once a hook or a tool asks for it and deletes with the session.
 

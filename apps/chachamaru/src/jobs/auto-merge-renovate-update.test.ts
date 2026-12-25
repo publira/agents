@@ -369,6 +369,16 @@ describe(autoMergeRenovateUpdate, () => {
     }
   );
 
+  it("decides nothing on a head pushed since it was asked", async () => {
+    const github = fakeGitHub({});
+
+    await expect(run(github, { headSha: EARLIER_HEAD })).resolves.toMatchObject(
+      { headSha: HEAD, status: "declined" }
+    );
+    expect(github.mutations).toStrictEqual([]);
+    expect(github.writes).toStrictEqual([]);
+  });
+
   it("does not merge on an approval a maintainer asked for with a command", async () => {
     const github = fakeGitHub({
       reviews: [ownApproval({ body: approvalCommandMarker(50) })],

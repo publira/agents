@@ -53,7 +53,7 @@ const setup = ({
       status: "settled" as const,
     }),
   minimize = () => Promise.resolve(0),
-  regeneration,
+  regeneration = { settledHead: HEAD },
 }: {
   minimize?: typeof minimizeOutdatedReleaseAgeQuestions;
   approval?: typeof approveEquivalentRenovateUpdate;
@@ -265,13 +265,20 @@ describe(evaluateRenovateUpdate, () => {
     expect(autoMerge).toHaveBeenCalledOnce();
   });
 
-  it("evaluates the rest once the generated output is regenerated", async () => {
-    const { approve, planOutput, run } = setup();
+  it("decides only on the head its session regenerated", async () => {
+    const { approve, autoMerge, planOutput, run } = setup({
+      regeneration: { settledHead: "earlier-head" },
+    });
 
     await run();
 
     expect(planOutput).not.toHaveBeenCalled();
-    expect(approve).toHaveBeenCalledOnce();
+    expect(approve).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ headSha: "earlier-head" })
+    );
+    expect(autoMerge).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ headSha: "earlier-head" })
+    );
   });
 
   it("goes on when the pull request calls for no regeneration", async () => {
@@ -298,7 +305,9 @@ describe(evaluateRenovateUpdate, () => {
         status: "skipped",
       })
     );
-    expect(approve).toHaveBeenCalledOnce();
+    expect(approve).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ headSha: HEAD })
+    );
   });
 
   it("leaves a head to the regeneration it starts, but for a stale auto-merge", async () => {
@@ -417,9 +426,11 @@ describe(evaluateRenovateUpdate, () => {
 
     await run();
 
-    expect(approve).toHaveBeenCalledOnce();
+    expect(approve).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ headSha: HEAD })
+    );
     expect(autoMerge).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ withdrawOnly: false })
+      expect.objectContaining({ headSha: HEAD })
     );
   });
 

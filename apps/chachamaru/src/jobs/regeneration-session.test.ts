@@ -109,13 +109,15 @@ describe(regenerateAndEvaluate, () => {
         status: "unchanged",
       })
     );
-    // The evaluation neither regenerates again nor waits for this session.
+    // The evaluation neither regenerates again nor waits for this session,
+    // and decides on no other head.
     expect(evaluate).toHaveBeenCalledExactlyOnceWith({
       installationId: 1,
       log: expect.any(Function),
       owner: "publira",
       pullNumber: 31,
       repo: "agents",
+      regeneration: { settledHead: "head" },
       reviewer: BOT,
       octokit,
       settings,

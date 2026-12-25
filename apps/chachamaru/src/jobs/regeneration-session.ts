@@ -112,6 +112,8 @@ export const regenerateAndEvaluate = async (
 
     await evaluate({
       log: installationLog,
+      // A head pushed meanwhile may have a regeneration of its own.
+      regeneration: { settledHead: target.headSha },
       reviewer: botLogin,
       installationId,
       octokit,

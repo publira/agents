@@ -915,6 +915,19 @@ describe(approveEquivalentRenovateUpdate, () => {
     });
   });
 
+  it("leaves a head pushed since it was asked to that head's evaluation", async () => {
+    const github = fakeGitHub();
+
+    const result = await run(github, { headSha: "c0ffee0000" });
+
+    expect(failedCondition(result)).toStrictEqual({
+      condition: "head",
+      detail: `the head moved to ${HEAD.slice(0, 7)} meanwhile`,
+      passed: false,
+    });
+    expect(result.headSha).toBe(HEAD);
+  });
+
   it("does not approve when the head moves after the checks were read", async () => {
     const github = fakeGitHub({ heads: [HEAD, "c0ffee0000"] });
 

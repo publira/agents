@@ -75,11 +75,13 @@ export type IsRegenerating = (head: RegenerationHead) => Promise<boolean>;
  * How an evaluation meets the regeneration of generated output. One of a
  * head that is new, or the hourly sweep's, starts it when the pull request
  * calls for it. Any other, such as after a check completed, has no new output
- * to regenerate and only waits for a regeneration under way.
+ * to regenerate and only waits for a regeneration under way. The session of a
+ * regeneration names the head whose output it left as it is.
  */
 export type RegenerationAccess =
   | { start: StartRegeneration }
-  | { isRunning: IsRegenerating };
+  | { isRunning: IsRegenerating }
+  | { settledHead: string };
 
 /** The settings that decide what the evaluation may do; see `readSettings`. */
 export type RenovateUpdateSettings = Pick<
@@ -98,11 +100,7 @@ export interface EvaluateRenovateUpdateOptions {
   log: Log;
   /** The App's installation the repository belongs to. */
   installationId: number;
-  /**
-   * Starts the regeneration of generated output or waits for it. Only the
-   * session that just regenerated the output passes none.
-   */
-  regeneration?: RegenerationAccess;
+  regeneration: RegenerationAccess;
   precedentScanCache?: PrecedentScanCache;
   /** Replaced in tests. */
   jobs?: Partial<RenovateUpdateJobs>;
@@ -119,9 +117,18 @@ interface RegenerationOptions {
   plan: typeof planRegeneration;
 }
 
+/** Whether approval and auto-merge wait, or the head they may decide on. */
+type RegenerationVerdict =
+  | { waits: true }
+  | {
+      waits: false;
+      /** `undefined` when the regeneration could not be planned. */
+      headSha: string | undefined;
+    };
+
 /**
  * Starts the regeneration of a pull request's generated output when it calls
- * for one, and tells whether it did.
+ * for one, which the rest then waits for.
  */
 const startRegeneration = async (
   start: StartRegeneration,
@@ -135,7 +142,7 @@ const startRegeneration = async (
     log,
     plan,
   }: RegenerationOptions
-): Promise<boolean> => {
+): Promise<RegenerationVerdict> => {
   let planned: PlannedRegeneration;
 
   try {
@@ -155,7 +162,7 @@ const startRegeneration = async (
       loggableFailure.safeParse(error).data
     );
 
-    return false;
+    return { headSha: undefined, waits: false };
   }
 
   if (planned.status === "settled") {
@@ -166,7 +173,7 @@ const startRegeneration = async (
       });
     }
 
-    return false;
+    return { headSha: planned.result.headSha, waits: false };
   }
 
   const session = await start({ ...planned.work, installationId });
@@ -177,14 +184,14 @@ const startRegeneration = async (
     targets: planned.work.targets.map(({ name }) => name),
   });
 
-  return true;
+  return { waits: true };
 };
 
-/** Tells whether a session regenerates the pull request's head now. */
+/** Waits when a session regenerates the pull request's head now. */
 const isRegenerating = async (
   isRunning: IsRegenerating,
   { octokit, owner, repo, pullNumber, log }: RegenerationOptions
-): Promise<boolean> => {
+): Promise<RegenerationVerdict> => {
   const {
     data: {
       head: { sha: headSha },
@@ -200,18 +207,23 @@ const isRegenerating = async (
     });
   }
 
-  return running;
+  return running ? { waits: true } : { headSha, waits: false };
 };
 
 /**
  * Tells whether approval and auto-merge wait for a regeneration: its session
  * evaluates the pull request once it is done, or the push of its commit is
- * evaluated.
+ * evaluated. Otherwise, they may decide only on the head this looked at: one
+ * pushed since may have a regeneration of its own.
  */
-const waitsForRegeneration = async (
+const checkRegeneration = async (
   regeneration: RegenerationAccess,
   options: RegenerationOptions
-): Promise<boolean> => {
+): Promise<RegenerationVerdict> => {
+  if ("settledHead" in regeneration) {
+    return { headSha: regeneration.settledHead, waits: false };
+  }
+
   try {
     return await ("start" in regeneration
       ? startRegeneration(regeneration.start, options)
@@ -224,7 +236,7 @@ const waitsForRegeneration = async (
       evaluationDeferred: true,
     });
 
-    return true;
+    return { waits: true };
   }
 };
 
@@ -315,11 +327,12 @@ export const startLintFixAndLog = async ({
  *
  * A head that the bot commits to, or would in a dry run, is neither approved
  * nor merged: the commit's push is evaluated instead. Nor is one whose
- * regeneration runs: its session evaluates the rest. The auto-merge runs even
- * when the approval did not, or auto-merge is off, to take back a decision a
- * new head made stale, and does only that while a regeneration it started
- * runs. In a dry run, each only logs what it would do. Each logs its outcome
- * and failure, and none throws.
+ * regeneration runs: its session evaluates the rest. A head pushed after the
+ * regeneration was looked at is left to its own evaluation. The auto-merge
+ * runs even when the approval did not, or auto-merge is off, to take back a
+ * decision a new head made stale, and does only that while a regeneration it
+ * started runs. In a dry run, each only logs what it would do. Each logs its
+ * outcome and failure, and none throws.
  */
 export const evaluateRenovateUpdate = async ({
   octokit,
@@ -420,13 +433,18 @@ export const evaluateRenovateUpdate = async ({
     job: "auto-merge-renovate-update",
   });
 
-  const autoMergeAndLog = async (withdrawOnly = false) => {
+  const autoMergeAndLog = async (
+    scope: Pick<
+      Parameters<typeof autoMergeRenovateUpdate>[0],
+      "headSha" | "withdrawOnly"
+    >
+  ) => {
     try {
       const result = await autoMerge({
         ...location,
+        ...scope,
         enabled: renovateAutoMerge,
         reviewer,
-        withdrawOnly,
       });
 
       // Every outcome, `disabled` included, so the logs tell why a pull
@@ -445,27 +463,28 @@ export const evaluateRenovateUpdate = async ({
     }
   };
 
-  if (
-    regeneration !== undefined &&
-    (await waitsForRegeneration(regeneration, {
-      log: withFields(log, { ...fields, job: "regenerate-generated-output" }),
-      installationId,
-      octokit,
-      owner,
-      plan,
-      pullNumber,
-      repo,
-      reviewer,
-    }))
-  ) {
+  const verdict = await checkRegeneration(regeneration, {
+    log: withFields(log, { ...fields, job: "regenerate-generated-output" }),
+    installationId,
+    octokit,
+    owner,
+    plan,
+    pullNumber,
+    repo,
+    reviewer,
+  });
+
+  if (verdict.waits) {
     // The bot's auto-merge of an earlier head would merge this one before
     // its output is current. Any other evaluation found it on this head.
     if ("start" in regeneration) {
-      await autoMergeAndLog(true);
+      await autoMergeAndLog({ withdrawOnly: true });
     }
 
     return;
   }
+
+  const { headSha } = verdict;
 
   const approvalLog = withFields(log, {
     ...fields,
@@ -473,7 +492,7 @@ export const evaluateRenovateUpdate = async ({
   });
 
   try {
-    const result = await approve({ ...location, reviewer });
+    const result = await approve({ ...location, headSha, reviewer });
     const summary = summarizeApprovalResult(result);
     // A failure to minimize the earlier reviews leaves the approval standing.
     approvalLog(
@@ -489,7 +508,7 @@ export const evaluateRenovateUpdate = async ({
     );
   }
 
-  await autoMergeAndLog();
+  await autoMergeAndLog({ headSha });
 };
 
 export interface EvaluateRenovateUpdatesEverywhereOptions {

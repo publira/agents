@@ -78,6 +78,11 @@ export interface AutoMergeRenovateUpdateOptions {
    * the output of a new one is regenerated.
    */
   withdrawOnly?: boolean;
+  /**
+   * The only head to decide on; any, when unset. On another one, the bot
+   * only takes back its decision for an earlier head.
+   */
+  headSha?: string;
   /** Decides without changing anything. */
   dryRun?: boolean;
   precedentScanCache?: PrecedentScanCache;
@@ -428,7 +433,8 @@ const merge = async (
  * makes it again. When the head moves, the bot's approval of it is dismissed,
  * or the decision no longer holds, the bot takes back the auto-merge or the
  * queue entry it made. With auto-merge off, it only takes back its own, and
- * with `withdrawOnly` only one it made for an earlier head.
+ * with `withdrawOnly`, or on another head than the one it was asked about,
+ * only one it made for an earlier head.
  * Someone else's auto-merge or queue entry is left as it is.
  */
 export const autoMergeRenovateUpdate = async (
@@ -440,6 +446,7 @@ export const autoMergeRenovateUpdate = async (
     enabled,
     dryRun = false,
     withdrawOnly = false,
+    headSha: expectedHeadSha,
   } = options;
 
   const state = await getPullRequestMergeState(octokit, options);
@@ -460,7 +467,10 @@ export const autoMergeRenovateUpdate = async (
     return { headSha, ...settled.outcome };
   }
 
-  if (withdrawOnly) {
+  if (
+    withdrawOnly ||
+    (expectedHeadSha !== undefined && expectedHeadSha !== headSha)
+  ) {
     return "standing" in settled
       ? { headSha, status: "pending" }
       : {
