@@ -211,3 +211,10 @@ export type {
 } from "./webhook.ts";
 
 export { verifyWebhookDelivery, WebhookVerificationError } from "./webhook.ts";
+
+export type { WebhookDeliveryAttempt } from "./webhook-delivery.ts";
+
+export {
+  listAppWebhookDeliveries,
+  redeliverAppWebhookDelivery,
+} from "./webhook-delivery.ts";

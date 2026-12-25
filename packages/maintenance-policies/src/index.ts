@@ -271,3 +271,13 @@ export {
   evaluateWaitingForRelease,
   WAITING_FOR_RELEASE_LABEL,
 } from "./waiting-for-release.ts";
+
+export type {
+  RecordedWebhookAttempt,
+  WebhookRedeliveryDecision,
+} from "./webhook-redelivery.ts";
+
+export {
+  decideWebhookRedeliveries,
+  MAX_WEBHOOK_DELIVERY_ATTEMPTS,
+} from "./webhook-redelivery.ts";
