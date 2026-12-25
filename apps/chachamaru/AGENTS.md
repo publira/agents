@@ -123,7 +123,15 @@ A command is a comment that is nothing but a mention of the bot and the command,
 
 `receiveCommand` checks who gave the command and then calls `acknowledge`, which the handler makes with `createCommandAcknowledgement` (`src/webhooks/command-acknowledgement.ts`): the bot's `eyes` reaction to the comment, before the job reads or writes anything for the command. It says that the bot received the command, so never make it depend on the outcome, and never let a failure of it stop the job. The reply that approves a release age exemption is recognized by its own looser rules, and its job calls `acknowledge` itself, once it found the question the reply answers.
 
-`evaluateTrailerTrim` decides both whether the disclosure review names the command `trim-after-trailers` and what the command (`src/jobs/trim-after-trailers.ts`) cuts off. Keep every condition on the description and the commits there, so that the review offers the command only when it works. Never recognize a tool's footer by its text. The job tells that a comment was handled from the time of the description's last edit, and leaves the reviews to the event of its own edit.
+`evaluateTrailerTrim` decides both whether the request for changes names the command `trim-after-trailers` and what the command (`src/jobs/trim-after-trailers.ts`) cuts off. Keep every condition on the description and the commits there, so that the review offers the command only when it works. Never recognize a tool's footer by its text. The job tells that a comment was handled from the time of the description's last edit, and leaves the reviews to the event of its own edit.
+
+### Requests for changes
+
+`src/jobs/request-changes.ts` keeps the bot's one request for changes, and `src/jobs/change-request-grounds.ts` says on which grounds it makes it and what it says on each. GitHub counts only the last review of one reviewer, so never submit a second request with a marker of its own: dismissing one could lift the other. A new ground for requesting changes gets a verdict in `judgeChangeRequestGrounds` and a section in the body, with a separator that no text above it can hold, since `readChangeRequest` reads the sections back. The approvals then refuse for it too (`findChangeRequestObjection`). Every run judges all grounds and writes the whole body, so that concurrent runs settle on the same one; do not have a job edit its own section alone. A ground that cannot be judged keeps what the request already says.
+
+Every request starts with `CHANGE_REQUEST_MARKER`, which has to keep its value: it recognizes the requests submitted so far.
+
+The files under `.chachamaru/` are one ground. A new one joins `CONFIG_FILES` in `config-files.ts` of `@publira/maintenance-policies` together with its parser, in the same change that has a job read it. The review has to use the parser the job uses. Until then the bot names the file as unknown (`src/jobs/comment-on-unknown-config-files.ts`).
 
 ### Approval on a command
 
@@ -131,7 +139,7 @@ The job that approves on a maintainer's command (`src/jobs/approve-on-command.ts
 
 An `issue_comment` event names no head, and it can be redelivered after a push. The job therefore compares the comment's time with that of the branch's last update, from the repository's activity, and not with a commit's date, which its author sets.
 
-GitHub counts only the last approval or request for changes from one reviewer. The job checks for the bot's request for changes in `confirm`, which `ensureReview` calls while the run holds the bot's only pending review, so that the disclosure review cannot submit one between the check and the approval.
+GitHub counts only the last approval or request for changes from one reviewer. The job checks for the bot's request for changes in `confirm`, which `ensureReview` calls while the run holds the bot's only pending review, so that `src/jobs/request-changes.ts` cannot submit one between the check and the approval.
 
 ### Approval on Codex's code review
 
@@ -141,11 +149,11 @@ The job that approves on Codex's code review (`src/jobs/approve-on-codex-review.
 
 Its approval may be dismissed for reasons that do not concern the bot's others, so no other approval may be left out because this one stands, and the job dismisses only the reviews that start with its own marker. It tells its own dismissals, after which the head can be approved again, from everyone else's, which last, by the pull request's events.
 
-A dismissed review does not tell whether it approved, so `isDismissedApproval` and `minimizeDismissedApprovals` from `@publira/github` take every dismissed review of the bot for an approval that does not start with the marker of its requests for changes. A job that starts to submit another kind of review has to be told apart there too. Do not minimize with `minimizeOutdatedReviews` here: it also hides the approvals that still stand on other grounds.
+A dismissed review does not tell whether it approved, so `isDismissedApproval` and `minimizeDismissedApprovals` from `@publira/github` take every dismissed review of the bot for an approval that does not start with the marker of its requests for changes, `CHANGE_REQUEST_MARKER`. A job that starts to submit another kind of review has to be told apart there too. Do not minimize with `minimizeOutdatedReviews` here: it also hides the approvals that still stand on other grounds.
 
 Only the run that submitted the approval, once it stands after the final check, resolves Codex's answered threads (`src/jobs/resolve-answered-codex-threads.ts`). `findAnsweredCodexThreads` in `@publira/maintenance-policies` decides which, without judging a reply. A failure there must never fail the job, whose approval stands without it.
 
-The job runs on Codex's comment, and at the end of the handler of the agent disclosures, not in a handler of its own for the same event: handlers of one event run at the same time, and the bot's request for changes has to be dismissed first.
+The job runs on Codex's comment, and at the end of the handler that keeps the bot's request for changes, not in a handler of its own for the same event: handlers of one event run at the same time, and the bot's request for changes has to be dismissed first.
 
 ### Issue metadata
 
@@ -161,7 +169,7 @@ GitHub clears an issue's field values when it is sent an empty list of them, eve
 
 The job that labels a pull request's review size (`src/jobs/label-review-size.ts`) and the endpoint that scores a diff before there is one (`src/endpoints/review-size.ts`) have to agree on the same changes, so keep whatever decides a score in `review-size.ts` of `@publira/maintenance-policies`. What a repository's files weigh is the repository's own to declare, in `.chachamaru/review-size.yml`: do not add a path or a coefficient of one repository to the bot. Both read the file from the default branch through `readReviewSizeConfig` (`src/jobs/review-size-config.ts`), and score nothing without a valid one, never with a fallback. The labels' thresholds stay in the bot, so that a label means the same in every repository.
 
-`parseReviewSizeConfig` is the authority on the file, and its JSON Schema is generated from the same Zod definition. A change that makes a valid declaration invalid needs a new major version of the schema.
+`parseReviewSizeConfig` is the authority on the file, for the [review of a pull request that changes it](#requests-for-changes) too, and its JSON Schema is generated from the same Zod definition. A change that makes a valid declaration invalid needs a new major version of the schema.
 
 Diffs of private repositories and of security advisories reach the endpoint. Log nothing of the request's body, not even a path in it or an error message that quotes it, and keep the test that asserts so. The endpoint takes no credentials: do not have it answer anything about a repository beyond the score of the diff it was sent, or accept a caller's GitHub token.
 

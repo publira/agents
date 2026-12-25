@@ -106,7 +106,7 @@ const findHeadMismatch = async (
  * approval has nothing to take back.
  */
 const withdrawOutdated = async (
-  { octokit, owner, repo, pullNumber }: ApproveOnCommandOptions,
+  { octokit, owner, repo, pullNumber, botLogin }: ApproveOnCommandOptions,
   state: PullRequestState,
   approval: { reviewId: number; approvedSha: string }
 ): Promise<string | undefined> => {
@@ -114,7 +114,7 @@ const withdrawOutdated = async (
 
   const reason =
     describeMove(state, approvedSha) ??
-    (state.pullRequest.open ? findObjection(state) : undefined);
+    (state.pullRequest.open ? findObjection(state, botLogin) : undefined);
 
   if (reason !== undefined) {
     await dismissReview(octokit, {
@@ -144,8 +144,8 @@ const reviewBody = (headSha: string, { id, author, url }: CommandComment) =>
  *
  * The approval is for the head the command was written for: the bot refuses
  * when the head was pushed after the comment. It also refuses while the bot
- * asks for changes itself, or would, for the pull request's `Assisted-by`
- * trailers, since an approval would override that request.
+ * asks for changes itself, or would, since an approval would override that
+ * request.
  *
  * A comment leads to one approval at most, which carries the comment's ID, so
  * that a redelivery neither repeats it nor brings back one that was dismissed.

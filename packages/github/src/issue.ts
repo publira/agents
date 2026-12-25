@@ -97,7 +97,7 @@ export const findIssueComment = async (
     since,
     marker,
   }: EnsureIssueCommentOptions
-): Promise<{ id: number } | undefined> => {
+): Promise<{ id: number; body: string } | undefined> => {
   // `since` filters by the time a comment was last updated.
   const comments = await octokit.paginate(octokit.rest.issues.listComments, {
     issue_number: issueNumber,
@@ -119,7 +119,9 @@ export const findIssueComment = async (
 
   const [earliest] = same.toSorted((a, b) => a.id - b.id);
 
-  return earliest === undefined ? undefined : { id: earliest.id };
+  return earliest === undefined
+    ? undefined
+    : { body: earliest.body ?? "", id: earliest.id };
 };
 
 /**

@@ -38,7 +38,7 @@ export interface TrimAfterTrailersOptions {
  * whether anything is, is for `evaluateTrailerTrim` to decide, from the
  * description and the commits as they are now. No model is asked, and no
  * review is changed: the edit leads to a `pull_request` event, on which
- * `reviewAgentDisclosures` runs as after anyone's edit.
+ * `requestChanges` runs as after anyone's edit.
  *
  * The command is for the description the maintainer saw, so an edit after the
  * comment voids it. The bot's own is such an edit, so a comment cuts a

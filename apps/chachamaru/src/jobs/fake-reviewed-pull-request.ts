@@ -79,6 +79,8 @@ interface FakePull {
   draft: boolean;
   /** When the body was last edited. */
   editedAt: string | null;
+  /** The source of each file it adds, by path. */
+  files: Record<string, string>;
   messages: string[];
   pushedAt: string;
   /** Whether the repository of its branch still exists. */
@@ -101,6 +103,7 @@ export const fakeReviewedPullRequest = (
     body: "Text.",
     draft: false,
     editedAt: null,
+    files: {},
     messages: ["feat: x"],
     pushedAt: "2026-12-23T06:00:00Z",
     repository: true,
@@ -260,6 +263,32 @@ export const fakeReviewedPullRequest = (
     });
   };
 
+  /** The files it adds, or what one of them holds. */
+  const answerFiles = (path: string): Response => {
+    if (path === `${PULL}/files`) {
+      return Response.json(
+        Object.keys(pull.files).map((filename) => ({
+          filename,
+          status: "added",
+        }))
+      );
+    }
+
+    const content =
+      pull.files[
+        decodeURIComponent(path).replace(`${REPOSITORY}/contents/`, "")
+      ];
+
+    return content === undefined
+      ? refuse(404)
+      : Response.json({
+          content: Buffer.from(content).toString("base64"),
+          encoding: "base64",
+          size: content.length,
+          type: "file",
+        });
+  };
+
   const answer = (
     method: string,
     path: string,
@@ -289,6 +318,7 @@ export const fakeReviewedPullRequest = (
       case `GET ${PULL}`: {
         return Response.json({
           body: pull.body,
+          changed_files: Object.keys(pull.files).length,
           commits: pull.messages.length + pull.unlisted,
           draft: pull.draft,
           head: {
@@ -368,13 +398,19 @@ export const fakeReviewedPullRequest = (
     const url = new URL(String(input));
     const method = init?.method ?? "GET";
 
-    const response = answer(
-      method,
-      url.pathname,
-      request.parse(
-        init?.body === undefined ? {} : JSON.parse(String(init.body))
-      )
-    );
+    const readsFiles =
+      url.pathname === `${PULL}/files` ||
+      url.pathname.startsWith(`${REPOSITORY}/contents/`);
+
+    const response = readsFiles
+      ? answerFiles(url.pathname)
+      : answer(
+          method,
+          url.pathname,
+          request.parse(
+            init?.body === undefined ? {} : JSON.parse(String(init.body))
+          )
+        );
 
     Object.defineProperty(response, "url", { value: url.href });
 

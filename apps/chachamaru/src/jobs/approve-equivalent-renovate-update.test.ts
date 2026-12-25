@@ -7,8 +7,8 @@ import {
   createPrecedentScanCache,
 } from "./approve-equivalent-renovate-update.ts";
 import { approvalCommandMarker } from "./approve-on-command.ts";
+import { CHANGE_REQUEST_MARKER } from "./change-request-grounds.ts";
 import { REGENERATION_COMMIT_SUBJECT } from "./regenerate-generated-output.ts";
-import { AGENT_DISCLOSURES_MARKER } from "./review-agent-disclosures.ts";
 
 const BOT = "chachamaru-bot[bot]";
 const ACTIONS = 15_368;
@@ -1068,7 +1068,7 @@ describe(approveEquivalentRenovateUpdate, () => {
       approvalCommandMarker(50),
       "DISMISSED",
     ],
-    ["a dismissed request for changes", AGENT_DISCLOSURES_MARKER, "DISMISSED"],
+    ["a dismissed request for changes", CHANGE_REQUEST_MARKER, "DISMISSED"],
   ])("does not take %s for its own", async (_label, body, state) => {
     const github = fakeGitHub({ ownReviews: [ownReview({ body, state })] });
 

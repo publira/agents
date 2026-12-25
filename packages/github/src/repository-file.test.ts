@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { createGitHubClient } from "./client.ts";
 import {
+  readBoundedRepositoryFile,
   readOptionalRepositoryFile,
   readRepositoryFile,
 } from "./repository-file.ts";
@@ -130,6 +131,57 @@ describe(readOptionalRepositoryFile, () => {
       readOptionalRepositoryFile(
         createGitHubClient({ fetch: fetchImpl }),
         location
+      )
+    ).rejects.toMatchObject({ status: 403 });
+  });
+});
+
+const fileOfSize = (size: number) => ({
+  content: Buffer.from("weights: []").toString("base64"),
+  encoding: "base64",
+  type: "file",
+  size,
+});
+
+describe(readBoundedRepositoryFile, () => {
+  it.each([
+    [
+      "a file at the limit",
+      Response.json(fileOfSize(11)),
+      { result: "file", source: "weights: []" },
+    ],
+    [
+      "a file over the limit",
+      Response.json(fileOfSize(12)),
+      { result: "too-large", size: 12 },
+    ],
+    ["a directory", Response.json([]), { result: "not-a-file" }],
+    [
+      "a broken symlink",
+      Response.json({ size: 3, target: "x", type: "symlink" }),
+      { result: "not-a-file" },
+    ],
+    [
+      "a missing file",
+      Response.json({ message: "Not Found" }, { status: 404 }),
+      { result: "missing" },
+    ],
+  ])("reads %s", async (_label, response, reading) => {
+    await expect(
+      readBoundedRepositoryFile(
+        createGitHubClient({ fetch: respondWith(response) }),
+        { ...location, maxBytes: 11 }
+      )
+    ).resolves.toStrictEqual(reading);
+  });
+
+  it("passes on other failures", async () => {
+    const response = Response.json({ message: "Forbidden" }, { status: 403 });
+
+    await expect(
+      readBoundedRepositoryFile(
+        createGitHubClient({ fetch: respondWith(response) }),
+        { ...location, maxBytes: 11 }
       )
     ).rejects.toMatchObject({ status: 403 });
   });

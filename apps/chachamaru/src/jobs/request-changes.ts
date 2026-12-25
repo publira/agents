@@ -5,26 +5,22 @@ import {
   minimizeDismissedReviews,
 } from "@publira/github";
 import type { Octokit } from "@publira/github";
-import {
-  evaluateAgentDisclosures,
-  evaluateTrailerTrim,
-  formatAgentDisclosure,
-  formatBotCommand,
-} from "@publira/maintenance-policies";
-import type {
-  AgentDisclosure,
-  AgentDisclosureVerdict,
-} from "@publira/maintenance-policies";
 
 import { loggableFailure } from "#runtime/log.ts";
 import type { LogFields } from "#runtime/log.ts";
-import { codeBlock } from "#sandbox/code-block.ts";
 
-import { readAgentAssistedPullRequest } from "./read-agent-assisted-pull-request.ts";
-import type { AgentAssistedPullRequest } from "./read-agent-assisted-pull-request.ts";
-
-/** What the bot's reviews of this check start with, unlike its others. */
-export const AGENT_DISCLOSURES_MARKER = "<!-- chachamaru:agent-disclosures -->";
+import {
+  CHANGE_REQUEST_MARKER,
+  formatChangeRequest,
+  judgeChangeRequestGrounds,
+  readChangeRequest,
+} from "./change-request-grounds.ts";
+import type {
+  ChangeRequestGroundName,
+  ChangeRequestVerdict,
+} from "./change-request-grounds.ts";
+import { readReviewedPullRequest } from "./read-reviewed-pull-request.ts";
+import type { ReviewedPullRequest } from "./read-reviewed-pull-request.ts";
 
 /**
  * How many of the bot's dismissed change requests it minimized as resolved,
@@ -34,8 +30,10 @@ export type ResolvedReviews =
   | { minimized: number }
   | { error: string; status?: number };
 
-export type ReviewAgentDisclosuresResult = {
+export type RequestChangesResult = {
   commits: number;
+  /** The files that configure the bot it read at the head. */
+  files: string[];
   headSha: string;
   /** Set once the check passed, except in a dry run. */
   resolvedReviews?: ResolvedReviews;
@@ -55,66 +53,18 @@ export type ReviewAgentDisclosuresResult = {
     }
 );
 
-export interface ReviewAgentDisclosuresOptions {
+export interface RequestChangesOptions {
   octokit: Octokit;
   owner: string;
   repo: string;
   pullNumber: number;
-  /** The pull request as `readAgentAssistedPullRequest` read it. */
-  pullRequest: AgentAssistedPullRequest;
+  /** The pull request as `readReviewedPullRequest` read it. */
+  pullRequest: ReviewedPullRequest;
   /** The login the bot's reviews are submitted under. */
   reviewer: string;
   /** Decides without changing anything. */
   dryRun?: boolean;
 }
-
-type Mismatch = Extract<AgentDisclosureVerdict, { action: "request" }>;
-
-// The values come from commit messages and the body, so they are shown in
-// code blocks only, where they are neither markup nor mentions.
-const trailers = (disclosures: readonly AgentDisclosure[]) =>
-  codeBlock(disclosures.map(formatAgentDisclosure).join("\n"), "text");
-
-const reviewBody = (
-  { expected, missing, misplaced, unexpected }: Mismatch,
-  // The command that trims the description, when it would.
-  trimCommand: string | undefined
-) => {
-  const discrepancies: [string, AgentDisclosure[]][] = [
-    ["Its commits disclose these, but the description does not:", missing],
-    [
-      "The description names these, but not in the block of trailers that ends it, after a blank line:",
-      misplaced,
-    ],
-    [
-      "The description ends with these, but no commit discloses them:",
-      unexpected,
-    ],
-  ];
-
-  return [
-    AGENT_DISCLOSURES_MARKER,
-    "The `Assisted-by` trailers at the end of this pull request's description differ from those of its commits. The squash commit takes the description as its message, so it would not disclose the agents that assisted.",
-    ...discrepancies.flatMap(([text, disclosures]) =>
-      disclosures.length === 0 ? [] : [text, trailers(disclosures)]
-    ),
-    "End the description with these lines, after a blank line and with nothing below them, in place of the `Assisted-by` lines it ends with now:",
-    trailers(expected),
-    ...(trimCommand === undefined
-      ? []
-      : [
-          "The description already has these lines, with other content below them. To have Chachamaru delete everything below that block of trailers, whatever it is, someone who can write to this repository can comment:",
-          codeBlock(trimCommand, "text"),
-        ]),
-    "Chachamaru dismisses this review once they match.",
-  ].join("\n\n");
-};
-
-const describeMismatch = ({ missing, misplaced, unexpected }: Mismatch) =>
-  Object.entries({ misplaced, missing, unexpected })
-    .filter(([, disclosures]) => disclosures.length > 0)
-    .map(([kind, disclosures]) => `${disclosures.length} ${kind}`)
-    .join(", ");
 
 // GitHub may store a body with other line endings than it was sent.
 const sameText = (a: string, b: string) =>
@@ -131,14 +81,34 @@ type Plan =
   | { action: "update"; reason: string; body: string; reviews: number[] }
   | { action: "dismiss"; reason: string; reviews: number[] };
 
-const plan = async (
-  pullRequest: AgentAssistedPullRequest,
-  { octokit, owner, repo, pullNumber, reviewer }: ReviewAgentDisclosuresOptions
-): Promise<Plan> => {
-  const verdict = evaluateAgentDisclosures(pullRequest);
+const GROUNDS = [
+  "agent-disclosures",
+  "config-files",
+] as const satisfies ChangeRequestGroundName[];
 
-  if (verdict.action === "leave") {
-    return verdict;
+/** The reasons of the grounds with a verdict, each once. */
+const describe = (
+  verdicts: readonly ChangeRequestVerdict[],
+  action: ChangeRequestVerdict["action"]
+) =>
+  [
+    ...new Set(
+      verdicts.flatMap((verdict) =>
+        verdict.action === action ? [verdict.reason] : []
+      )
+    ),
+  ].join("; ");
+
+const plan = async (
+  pullRequest: ReviewedPullRequest,
+  { octokit, owner, repo, pullNumber, reviewer }: RequestChangesOptions
+): Promise<Plan> => {
+  const verdicts = judgeChangeRequestGrounds(pullRequest, reviewer);
+  const all = Object.values(verdicts);
+  const unknown = describe(all, "leave");
+
+  if (all.every(({ action }) => action === "leave")) {
+    return { action: "leave", reason: unknown };
   }
 
   // GitHub refuses a change request by the pull request's own author.
@@ -147,52 +117,70 @@ const plan = async (
   }
 
   const standing = await listStandingChangeRequests(octokit, {
-    marker: AGENT_DISCLOSURES_MARKER,
+    marker: CHANGE_REQUEST_MARKER,
     owner,
     pullNumber,
     repo,
     reviewer,
   });
 
-  if (verdict.action === "clear") {
+  const earlier = readChangeRequest(standing.at(-1)?.body ?? "");
+
+  // What the review already says stays on a ground that cannot be judged now.
+  const sections = Object.fromEntries(
+    GROUNDS.flatMap((ground) => {
+      const verdict = verdicts[ground];
+
+      const section =
+        verdict.action === "request" ? verdict.section : earlier[ground];
+
+      return verdict.action === "clear" || section === undefined
+        ? []
+        : [[ground, section]];
+    })
+  );
+
+  if (Object.keys(sections).length === 0) {
+    const cleared = describe(all, "clear");
+
     return standing.length === 0
-      ? { action: "leave", cleared: true, reason: verdict.reason }
+      ? { action: "leave", cleared: true, reason: unknown || cleared }
       : {
           action: "dismiss",
-          reason: verdict.reason,
+          reason: cleared,
           reviews: standing.map(({ id }) => id),
         };
   }
 
-  const body = reviewBody(
-    verdict,
-    evaluateTrailerTrim(pullRequest).action === "trim"
-      ? formatBotCommand("trim-after-trailers", reviewer)
-      : undefined
-  );
-
-  const reason = describeMismatch(verdict);
+  const body = formatChangeRequest(sections);
+  const requested = describe(all, "request");
 
   if (standing.length === 0) {
-    return { action: "request", body, reason };
+    return { action: "request", reason: requested, body };
   }
 
   const outdated = standing.filter((review) => !sameText(review.body, body));
 
   return outdated.length === 0
-    ? { action: "leave", reason: "changes are already requested" }
+    ? {
+        action: "leave",
+        reason:
+          requested === ""
+            ? unknown
+            : `changes are already requested: ${requested}`,
+      }
     : {
         action: "update",
+        reason: requested || unknown,
         reviews: outdated.map(({ id }) => id),
         body,
-        reason,
       };
 };
 
 const apply = async (
   next: Exclude<Plan, { action: "leave" }>,
   commitId: string,
-  { octokit, owner, repo, pullNumber, reviewer }: ReviewAgentDisclosuresOptions
+  { octokit, owner, repo, pullNumber, reviewer }: RequestChangesOptions
 ): Promise<{
   status: "requested" | "updated" | "dismissed";
   reviews: number[];
@@ -201,7 +189,7 @@ const apply = async (
     const { id } = await ensureReview(octokit, {
       body: next.body,
       event: "REQUEST_CHANGES",
-      marker: AGENT_DISCLOSURES_MARKER,
+      marker: CHANGE_REQUEST_MARKER,
       commitId,
       owner,
       pullNumber,
@@ -222,7 +210,7 @@ const apply = async (
           repo,
         })
       : dismissReview(octokit, {
-          message: `No change to the Assisted-by trailers is needed any more: ${next.reason}.`,
+          message: `No change is needed any more: ${next.reason}.`,
           owner,
           pullNumber,
           repo,
@@ -250,11 +238,11 @@ const minimizeResolved = async ({
   repo,
   pullNumber,
   reviewer,
-}: ReviewAgentDisclosuresOptions): Promise<ResolvedReviews> => {
+}: RequestChangesOptions): Promise<ResolvedReviews> => {
   try {
     return {
       minimized: await minimizeDismissedReviews(octokit, {
-        marker: AGENT_DISCLOSURES_MARKER,
+        marker: CHANGE_REQUEST_MARKER,
         owner,
         pullNumber,
         repo,
@@ -277,30 +265,36 @@ const WOULD = {
 const MAX_WRITES = 3;
 
 /**
- * Requests changes on a pull request while the `Assisted-by` trailers that
- * end its body differ from those of its commits, as `evaluateAgentDisclosures`
- * decides, and dismisses that request once they match or no commit discloses
- * an agent. No model is asked, and the body is left to its author; the request
- * names the command of `trimAfterTrailers` when that would correct it. It then
- * minimizes its dismissed requests as resolved; a failure to do so leaves them
- * dismissed, for the next evaluation that passes to minimize.
+ * Requests changes on a pull request for as long as one of the grounds of
+ * `judgeChangeRequestGrounds` calls for it: the `Assisted-by` trailers that
+ * end its body differ from those of its commits, or it leaves a file that
+ * configures the bot invalid. It dismisses the request once none does. No
+ * model is asked, and the pull request is left to its author; the request
+ * names the command of `trimAfterTrailers` when that would correct the body.
+ * It then minimizes its dismissed requests as resolved; a failure to do so
+ * leaves them dismissed, for the next evaluation that passes to minimize.
  *
- * One change request stands at a time: the bot updates it when the difference
- * changes. Only the reviews that start with {@link AGENT_DISCLOSURES_MARKER}
- * are its own to change.
+ * One change request stands at a time, for all grounds together: GitHub counts
+ * only the last review of one reviewer, so dismissing the request for one
+ * ground could lift another's. Each run writes the whole body from what every
+ * ground says at that moment, so runs that overlap settle on the same one, and
+ * a ground that is settled only leaves the body while another remains. Only
+ * the reviews that start with {@link CHANGE_REQUEST_MARKER} are its own to
+ * change.
  *
  * The body can change without a new head, and events can arrive late or
  * together, so the job reads the pull request again before each write, and
  * once more after it: a fix made while it submitted a request, whose own
  * event found nothing to dismiss, must not leave the request standing.
  */
-export const reviewAgentDisclosures = async (
-  options: ReviewAgentDisclosuresOptions
-): Promise<ReviewAgentDisclosuresResult> => {
+export const requestChanges = async (
+  options: RequestChangesOptions
+): Promise<RequestChangesResult> => {
   let { pullRequest } = options;
 
   const read = () => ({
     commits: pullRequest.commits.length,
+    files: pullRequest.configFiles.map(({ path }) => path),
     headSha: pullRequest.headSha,
   });
 
@@ -327,12 +321,12 @@ export const reviewAgentDisclosures = async (
     };
   }
 
-  let result: ReviewAgentDisclosuresResult | undefined;
+  let result: RequestChangesResult | undefined;
   let resolvedReviews: ResolvedReviews | undefined;
 
   for (let writes = 0; writes <= MAX_WRITES; writes += 1) {
     // oxlint-disable-next-line no-await-in-loop -- each round depends on the last
-    pullRequest = await readAgentAssistedPullRequest(options.octokit, options);
+    pullRequest = await readReviewedPullRequest(options.octokit, options);
 
     // oxlint-disable-next-line no-await-in-loop -- each round depends on the last
     const next = await plan(pullRequest, options);
@@ -369,8 +363,8 @@ export const reviewAgentDisclosures = async (
 };
 
 /** The fields of a result to log. */
-export const summarizeReviewAgentDisclosuresResult = (
-  result: ReviewAgentDisclosuresResult
+export const summarizeRequestChangesResult = (
+  result: RequestChangesResult
 ): LogFields => {
   const { resolvedReviews } = result;
 
@@ -381,6 +375,7 @@ export const summarizeReviewAgentDisclosuresResult = (
 
   return {
     commits: result.commits,
+    files: result.files,
     headSha: result.headSha,
     minimizeError: minimizeFailure?.error,
     minimizeErrorStatus: minimizeFailure?.status,

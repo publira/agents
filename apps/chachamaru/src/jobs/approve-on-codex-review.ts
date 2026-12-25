@@ -141,7 +141,7 @@ const withdrawOutdated = async (
     describeMove(state, commitId) ??
     (state.codex.result === "findings"
       ? state.codex.reason
-      : findObjection(state));
+      : findObjection(state, options.botLogin));
 
   const outdated = state.pullRequest.open
     ? state.reviews.flatMap((review) => {

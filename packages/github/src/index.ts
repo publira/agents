@@ -145,9 +145,13 @@ export type {
 
 export { ensureIssueCommentReaction } from "./reaction.ts";
 
-export type { RepositoryFileLocation } from "./repository-file.ts";
+export type {
+  BoundedRepositoryFileReading,
+  RepositoryFileLocation,
+} from "./repository-file.ts";
 
 export {
+  readBoundedRepositoryFile,
   readOptionalRepositoryFile,
   readRepositoryFile,
 } from "./repository-file.ts";

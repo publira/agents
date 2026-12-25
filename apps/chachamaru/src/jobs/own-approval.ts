@@ -5,9 +5,12 @@ import { evaluateAgentDisclosures } from "@publira/maintenance-policies";
 import { loggableFailure } from "#runtime/log.ts";
 import type { LogFields } from "#runtime/log.ts";
 
-import { readAgentAssistedPullRequest } from "./read-agent-assisted-pull-request.ts";
-import type { AgentAssistedPullRequest } from "./read-agent-assisted-pull-request.ts";
-import { AGENT_DISCLOSURES_MARKER } from "./review-agent-disclosures.ts";
+import {
+  CHANGE_REQUEST_MARKER,
+  findChangeRequestObjection,
+} from "./change-request-grounds.ts";
+import { readReviewedPullRequest } from "./read-reviewed-pull-request.ts";
+import type { ReviewedPullRequest } from "./read-reviewed-pull-request.ts";
 
 // What the jobs share that approve a pull request on somebody else's word: a
 // maintainer's command, or Codex's code review.
@@ -31,7 +34,7 @@ export interface OwnReview {
 }
 
 export interface PullRequestState {
-  pullRequest: AgentAssistedPullRequest;
+  pullRequest: ReviewedPullRequest;
   /** The reviews the bot submitted, oldest first. */
   reviews: OwnReview[];
 }
@@ -45,7 +48,7 @@ export const readPullRequestState = async (
   const { octokit, owner, repo, pullNumber, botLogin } = options;
 
   const [pullRequest, reviews] = await Promise.all([
-    readAgentAssistedPullRequest(octokit, options),
+    readReviewedPullRequest(octokit, options),
     octokit.paginate(octokit.rest.pulls.listReviews, {
       per_page: 100,
       pull_number: pullNumber,
@@ -74,18 +77,13 @@ export const readPullRequestState = async (
  * approval would take the place of its request, since GitHub counts only the
  * last of the two from one reviewer.
  */
-export const findObjection = ({
-  pullRequest,
-  reviews,
-}: PullRequestState): string | undefined => {
-  if (reviews.some(({ state }) => state === "CHANGES_REQUESTED")) {
-    return "the bot's request for changes is outstanding";
-  }
-
-  return evaluateAgentDisclosures(pullRequest).action === "request"
-    ? "the Assisted-by trailers of its description differ from those of its commits"
-    : undefined;
-};
+export const findObjection = (
+  { pullRequest, reviews }: PullRequestState,
+  botLogin: string
+): string | undefined =>
+  reviews.some(({ state }) => state === "CHANGES_REQUESTED")
+    ? "the bot's request for changes is outstanding"
+    : findChangeRequestObjection(pullRequest, botLogin);
 
 /** Why the bot does not approve the pull request as it is now. */
 export const findRefusal = (
@@ -100,7 +98,9 @@ export const findRefusal = (
   // does not list in full.
   const verdict = evaluateAgentDisclosures(state.pullRequest);
 
-  return verdict.action === "leave" ? verdict.reason : findObjection(state);
+  return verdict.action === "leave"
+    ? verdict.reason
+    : findObjection(state, botLogin);
 };
 
 /**
@@ -133,7 +133,7 @@ export const findStandingApproval = (
  * reviews approve, except for its requests for changes.
  */
 export const isDismissedApproval = ({ body, state }: OwnReview): boolean =>
-  state === "DISMISSED" && !body.startsWith(AGENT_DISCLOSURES_MARKER);
+  state === "DISMISSED" && !body.startsWith(CHANGE_REQUEST_MARKER);
 
 /** Why an approval of a commit is outdated, if the head moved from it. */
 export const describeMove = (
@@ -245,7 +245,7 @@ export const minimizeOutdatedApprovals = async (
   try {
     return {
       minimized: await minimizeDismissedApprovals(octokit, {
-        changeRequestMarker: AGENT_DISCLOSURES_MARKER,
+        changeRequestMarker: CHANGE_REQUEST_MARKER,
         reviewId: review.id,
         reviewer: botLogin,
         owner,

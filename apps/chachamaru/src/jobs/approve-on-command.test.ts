@@ -6,6 +6,7 @@ import {
   approveOnCommand,
   summarizeApproveOnCommandResult,
 } from "./approve-on-command.ts";
+import { CHANGE_REQUEST_MARKER } from "./change-request-grounds.ts";
 import {
   BOT,
   fakeReviewedPullRequest,
@@ -14,7 +15,6 @@ import {
 } from "./fake-reviewed-pull-request.ts";
 import type { FakeReview } from "./fake-reviewed-pull-request.ts";
 import type { AcknowledgeCommand } from "./receive-command.ts";
-import { AGENT_DISCLOSURES_MARKER } from "./review-agent-disclosures.ts";
 
 const URL_OF_COMMENT = "https://github.com/publira/agents/pull/70#issuecomment";
 const DISCLOSURE = "Assisted-by: Claude Code:claude-opus-5-5";
@@ -55,7 +55,7 @@ const fakePullRequest = (initialReviews: Partial<FakeReview>[] = []) => {
 };
 
 const standingRequest = {
-  body: AGENT_DISCLOSURES_MARKER,
+  body: CHANGE_REQUEST_MARKER,
   state: "CHANGES_REQUESTED",
 };
 
@@ -371,7 +371,7 @@ describe(approveOnCommand, () => {
       { body: approvalCommandMarker(40), state: "DISMISSED" },
       { body: codexReviewApprovalMarker(HEAD), state: "DISMISSED" },
       { body: "Approved as the same update.", state: "DISMISSED" },
-      { body: AGENT_DISCLOSURES_MARKER, state: "DISMISSED" },
+      { body: CHANGE_REQUEST_MARKER, state: "DISMISSED" },
       { state: "DISMISSED", user: { login: "yykamei" } },
       { body: "Approved as the same update." },
     ]);
