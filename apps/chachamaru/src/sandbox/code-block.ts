@@ -14,3 +14,22 @@ export const codeBlock = (text: string, language = ""): string => {
 
   return `${fence}${language}\n${body}${fence}`;
 };
+
+/**
+ * A Markdown code span of text on one line, which may hold backticks itself.
+ * It keeps a name that others chose from being read as markup or a mention.
+ */
+export const codeSpan = (text: string): string => {
+  const line = text.replaceAll(/\s+/gu, " ").trim();
+
+  const longest = Math.max(
+    0,
+    ...Array.from(line.matchAll(/`+/gu), ([run]) => run.length)
+  );
+
+  const fence = "`".repeat(longest + 1);
+  // GitHub takes one space off each end, which keeps the fences apart.
+  const space = longest === 0 ? "" : " ";
+
+  return `${fence}${space}${line}${space}${fence}`;
+};

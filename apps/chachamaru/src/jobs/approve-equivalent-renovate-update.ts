@@ -67,6 +67,12 @@ export interface ConditionResult {
   condition: ApprovalCondition;
   passed: boolean;
   detail: string;
+  /**
+   * What to say in place of `detail` where others than the bot's operators
+   * read it, when `detail` names another repository that is private or can
+   * quote the pull request.
+   */
+  publicDetail?: string;
 }
 
 export interface Precedent {
@@ -355,6 +361,9 @@ const scanClosedFromBranch = (
       )
   );
 
+/** Why, or how, a condition holds or not; see {@link ConditionResult}. */
+type Explanation = Pick<ConditionResult, "detail" | "publicDetail">;
+
 interface FindPrecedentOptions extends ScanOptions {
   fingerprint: string;
   /** The pull request being evaluated, which cannot be its own precedent. */
@@ -405,6 +414,10 @@ const findMaintainer = async ({
   return { maintainer: undefined, unreadable };
 };
 
+// Said of a merged pull request in a private repository that is no precedent.
+const PRIVATE_CANDIDATE =
+  "a pull request in a private repository made the same updates, but does not count as a precedent, for a reason that the bot's log names";
+
 /**
  * Looks for a precedent among the merged pull requests from the same branch
  * in every repository of the owner the token can read. The organization's
@@ -418,7 +431,7 @@ const findPrecedent = async ({
   cache,
   ...scan
 }: FindPrecedentOptions): Promise<
-  { precedent: Precedent } | { reasons: string[] }
+  { precedent: Precedent; found: Explanation } | { reasons: Explanation[] }
 > => {
   const { octokit, owner, headRef } = scan;
   const closed = await scanClosedFromBranch(scan, cache);
@@ -453,15 +466,26 @@ const findPrecedent = async ({
   if (candidates.length === 0) {
     return {
       reasons: [
-        `no merged pull request from ${headRef} in ${owner}'s repositories made the same updates`,
+        {
+          detail: `no merged pull request from ${headRef} in ${owner}'s repositories made the same updates`,
+        },
       ],
     };
   }
 
-  const reasons: string[] = [];
+  const reasons: Explanation[] = [];
 
   for (const candidate of candidates) {
     const name = `${owner}/${candidate.repo}#${candidate.number}`;
+
+    // Whoever reads this pull request may not know of the other repository.
+    const hidden =
+      candidate.base.repo.private && candidate.repo !== current.repo;
+
+    const explain = (
+      detail: string,
+      publicDetail: string = PRIVATE_CANDIDATE
+    ): Explanation => ({ detail, ...(hidden && { publicDetail }) });
 
     const location = {
       owner,
@@ -492,9 +516,11 @@ const findPrecedent = async ({
 
     if (maintainer === undefined) {
       reasons.push(
-        unreadable.length === 0
-          ? `${name} made the same updates, but no maintainer approved the head it was merged at`
-          : `${name} made the same updates, but the bot cannot read whether ${unreadable.join(", ")}, who approved the head it was merged at, can write to ${owner}/${candidate.repo}`
+        explain(
+          unreadable.length === 0
+            ? `${name} made the same updates, but no maintainer approved the head it was merged at`
+            : `${name} made the same updates, but the bot cannot read whether ${unreadable.join(", ")}, who approved the head it was merged at, can write to ${owner}/${candidate.repo}`
+        )
       );
       continue;
     }
@@ -504,12 +530,18 @@ const findPrecedent = async ({
 
     if (editor !== null && editor !== RENOVATE_LOGIN) {
       reasons.push(
-        `${name} made the same updates, but ${editor} edited its description, so its metadata is not Renovate's`
+        explain(
+          `${name} made the same updates, but ${editor} edited its description, so its metadata is not Renovate's`
+        )
       );
       continue;
     }
 
     return {
+      found: explain(
+        `${name} made the same updates, and ${maintainer} approved the head it was merged at`,
+        "a pull request in a private repository made the same updates, and a maintainer approved the head it was merged at"
+      ),
       precedent: {
         approvedBy: maintainer,
         mergedAt: candidate.mergedAt,
@@ -524,6 +556,18 @@ const findPrecedent = async ({
 
   return { reasons };
 };
+
+const joinExplanations = (reasons: readonly Explanation[]): Explanation => ({
+  detail: reasons.map(({ detail }) => detail).join("; "),
+  ...(reasons.some(({ publicDetail }) => publicDetail !== undefined) && {
+    // Several private candidates read the same.
+    publicDetail: [
+      ...new Set(
+        reasons.map(({ detail, publicDetail }) => publicDetail ?? detail)
+      ),
+    ].join("; "),
+  }),
+});
 
 const listUpdates = (updates: readonly RenovateUpdate[]) =>
   updates.map((update) => `- \`${formatRenovateUpdate(update)}\``);
@@ -563,10 +607,7 @@ type PullRequestData = Awaited<
   ReturnType<Octokit["rest"]["pulls"]["get"]>
 >["data"];
 
-interface Verdict {
-  passed: boolean;
-  detail: string;
-}
+type Verdict = Omit<ConditionResult, "condition">;
 
 interface PullRequestContext {
   octokit: Octokit;
@@ -813,7 +854,13 @@ const evaluateConditions = async (
   const parsed = parseRenovateUpdates(pullRequest.body ?? "");
 
   if (parsed.result === "invalid") {
-    record("metadata", { detail: parsed.reason, passed: false });
+    record("metadata", {
+      detail: parsed.reason,
+      passed: false,
+      ...(parsed.publicReason !== undefined && {
+        publicDetail: parsed.publicReason,
+      }),
+    });
 
     return { conditions };
   }
@@ -847,18 +894,18 @@ const evaluateConditions = async (
   });
 
   if ("reasons" in found) {
-    record("precedent", { detail: found.reasons.join("; "), passed: false });
+    record("precedent", { ...joinExplanations(found.reasons), passed: false });
 
     return { conditions };
   }
 
-  const { precedent } = found;
-  record("precedent", {
-    detail: `${precedent.owner}/${precedent.repo}#${precedent.number} made the same updates, and ${precedent.approvedBy} approved the head it was merged at`,
-    passed: true,
-  });
+  record("precedent", { ...found.found, passed: true });
 
-  return { conditions, precedent, updates: parsed.updates };
+  return {
+    conditions,
+    precedent: found.precedent,
+    updates: parsed.updates,
+  };
 };
 
 /**
@@ -1035,6 +1082,27 @@ export const approveEquivalentRenovateUpdate = async ({
     status: "approved",
   };
 };
+
+/**
+ * A result whose conditions name no other repository that is private and quote
+ * nothing of the pull request, to tell on it. Only the bot's log holds the
+ * rest.
+ */
+export const withPublicDetails = (
+  result: ApproveEquivalentRenovateUpdateResult
+): ApproveEquivalentRenovateUpdateResult =>
+  "conditions" in result
+    ? {
+        ...result,
+        conditions: result.conditions.map(
+          ({ condition, detail, passed, publicDetail }) => ({
+            condition,
+            passed,
+            detail: publicDetail ?? detail,
+          })
+        ),
+      }
+    : result;
 
 /**
  * The fields of a result to log, without the review body: why it was

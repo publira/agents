@@ -9,7 +9,7 @@ import type {
 } from "#jobs/receive-command.ts";
 import { loggableFailure, withFields } from "#runtime/log.ts";
 import type { LogFields } from "#runtime/log.ts";
-import type { readSettings } from "#runtime/settings.ts";
+import type { readSettings, Settings } from "#runtime/settings.ts";
 
 import { createCommandAcknowledgement } from "./command-acknowledgement.ts";
 import { defineWebhookHandler } from "./receive-webhook.ts";
@@ -43,16 +43,20 @@ export interface PullRequestCommandOptions {
   /** What the job's lines in the logs start with. */
   subject: string;
   /** Runs the job on a command and returns the fields of its result to log. */
-  run: (request: {
-    octokit: Octokit;
-    owner: string;
-    repo: string;
-    pullNumber: number;
-    botLogin: string;
-    comment: CommandComment;
-    acknowledge: AcknowledgeCommand;
-    dryRun: boolean;
-  }) => Promise<LogFields>;
+  run: (
+    request: {
+      octokit: Octokit;
+      owner: string;
+      repo: string;
+      pullNumber: number;
+      botLogin: string;
+      comment: CommandComment;
+      acknowledge: AcknowledgeCommand;
+      dryRun: boolean;
+    },
+    /** The settings of the delivery, for a job that needs more of them. */
+    settings: Settings
+  ) => Promise<LogFields>;
   /** Reads the settings for each delivery. */
   readSettings: typeof readSettings;
 }
@@ -88,7 +92,8 @@ export const createPullRequestCommandHandler = ({
       return;
     }
 
-    const { dryRun } = read(log);
+    const settings = read(log);
+    const { dryRun } = settings;
 
     const location = {
       owner: payload.repository.owner.login,
@@ -110,27 +115,30 @@ export const createPullRequestCommandHandler = ({
     try {
       const octokit = await app.getInstallationOctokit(payload.installation.id);
 
-      const summary = await run({
-        ...location,
-        acknowledge: createCommandAcknowledgement({
-          commentId: comment.id,
-          log: jobLog,
-          owner: location.owner,
-          repo: location.repo,
+      const summary = await run(
+        {
+          ...location,
+          acknowledge: createCommandAcknowledgement({
+            commentId: comment.id,
+            log: jobLog,
+            owner: location.owner,
+            repo: location.repo,
+            dryRun,
+            octokit,
+          }),
+          comment: {
+            author: comment.user,
+            createdAt: comment.created_at,
+            id: comment.id,
+            url: comment.html_url,
+            body,
+          },
+          botLogin,
           dryRun,
           octokit,
-        }),
-        comment: {
-          author: comment.user,
-          createdAt: comment.created_at,
-          id: comment.id,
-          url: comment.html_url,
-          body,
         },
-        botLogin,
-        dryRun,
-        octokit,
-      });
+        settings
+      );
 
       // A failure to minimize the bot's reviews undoes nothing the command did.
       jobLog(

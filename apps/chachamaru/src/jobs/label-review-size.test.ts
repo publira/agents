@@ -215,6 +215,27 @@ describe(labelReviewSize, () => {
     expect(writes).toStrictEqual([]);
   });
 
+  it.each<[string, Scenario, string]>([
+    ["a draft", { reads: [{ draft: true }] }, "it is a draft"],
+    [
+      "one its author labelled",
+      { reads: [{ labels: ["size/l"] }] },
+      "it is already labelled size/l",
+    ],
+  ])("scores %s when asked to", async (_, scenario, reason) => {
+    const { octokit, writes } = fakeGitHub(scenario);
+
+    await expect(
+      labelReviewSize({ ...location, octokit, scoreAlways: true })
+    ).resolves.toStrictEqual({
+      reason,
+      label: "size/xs",
+      score: 2,
+      status: "left",
+    });
+    expect(writes).toStrictEqual([]);
+  });
+
   it("weighs a file as the repository declares", async () => {
     const { octokit } = fakeGitHub({
       files: [{ ...SOURCE, filename: "e2e/reader.ts" }],
