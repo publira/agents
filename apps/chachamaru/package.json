@@ -32,7 +32,7 @@
     "@publira/pnpm-workspace": "workspace:*",
     "ai": "7.1.17",
     "conventional-changelog-conventionalcommits": "10.4.3",
-    "eve": "1.24.0",
+    "eve": "1.25.0",
     "zod": "catalog:"
   },
   "devDependencies": {
