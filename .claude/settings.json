@@ -1,0 +1,7 @@
+{
+  "attribution": {
+    "commit": "Assisted-by: Claude Code:<exact ID of the model in use>",
+    "pr": "Assisted-by: Claude Code:<exact ID of the model in use>",
+    "sessionUrl": false
+  }
+}
