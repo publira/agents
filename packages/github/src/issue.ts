@@ -263,6 +263,81 @@ const minimizableComment = {
   }),
 };
 
+export interface MarkedIssueCommentOptions extends IssueLocation {
+  /** The login the comment is posted under, such as the App's bot login. */
+  author: string;
+  /** What the comment's body starts with, such as a hidden HTML comment. */
+  marker: string;
+}
+
+export interface MarkedIssueComment {
+  id: number;
+  /** The ID that GraphQL knows the comment by. */
+  nodeId: string;
+  body: string;
+  isMinimized: boolean;
+}
+
+/**
+ * Returns the author's earliest comment on an issue or a pull request that
+ * starts with the marker, with whether it is minimized, which only GraphQL
+ * tells, or `undefined` when there is none.
+ */
+export const findMarkedIssueComment = async (
+  octokit: Octokit,
+  options: MarkedIssueCommentOptions
+): Promise<MarkedIssueComment | undefined> => {
+  const comments = await listCommentNodes(octokit, options, minimizableComment);
+
+  const marked = comments.find(
+    ({ author, body, fullDatabaseId }) =>
+      author !== null &&
+      restLogin(author) === options.author &&
+      fullDatabaseId !== null &&
+      body.startsWith(options.marker)
+  );
+
+  return (
+    marked && {
+      body: marked.body,
+      id: Number(marked.fullDatabaseId),
+      isMinimized: marked.isMinimized,
+      nodeId: marked.id,
+    }
+  );
+};
+
+/** Minimizes a comment, which stays readable when expanded. */
+export const minimizeIssueComment = async (
+  octokit: Octokit,
+  nodeId: string,
+  classifier: "OUTDATED" | "RESOLVED"
+): Promise<void> => {
+  await octokit.graphql(
+    `mutation ($id: ID!) {
+      minimizeComment(input: { subjectId: $id, classifier: ${classifier} }) {
+        clientMutationId
+      }
+    }`,
+    { id: nodeId }
+  );
+};
+
+/** Shows a minimized comment in full again. */
+export const unminimizeIssueComment = async (
+  octokit: Octokit,
+  nodeId: string
+): Promise<void> => {
+  await octokit.graphql(
+    `mutation ($id: ID!) {
+      unminimizeComment(input: { subjectId: $id }) {
+        clientMutationId
+      }
+    }`,
+    { id: nodeId }
+  );
+};
+
 export interface IssueCommentWithEditor {
   id: number;
   url: string;
@@ -364,14 +439,7 @@ export const minimizeOutdatedIssueComments = async (
 
   for (const { id } of outdated) {
     // oxlint-disable-next-line no-await-in-loop -- GitHub asks for writes one at a time
-    await octokit.graphql(
-      `mutation ($id: ID!) {
-        minimizeComment(input: { subjectId: $id, classifier: OUTDATED }) {
-          clientMutationId
-        }
-      }`,
-      { id }
-    );
+    await minimizeIssueComment(octokit, id, "OUTDATED");
   }
 
   return outdated.length;

@@ -1,3 +1,5 @@
+import { stripVTControlCharacters } from "node:util";
+
 import {
   addCommitToBranch,
   listChangedFiles,
@@ -142,6 +144,12 @@ export type PlannedRegeneration =
       /** Nothing is left to regenerate. */
       status: "settled";
       result: RegenerateGeneratedOutputResult;
+      /**
+       * Whether the pull request needs no regeneration, or has it already, so
+       * that an earlier failure is over. Not so when the bot cannot tell, such
+       * as for an invalid declaration.
+       */
+      upToDate: boolean;
     }
   | { status: "planned"; work: RegenerationWork };
 
@@ -159,6 +167,8 @@ type SandboxResult =
       blobs: Map<string, Buffer>;
     };
 
+// The tools color their output in the sandbox even with NO_COLOR set, and the
+// escape sequences show as text in a comment.
 const failure = (
   step: FailedStep,
   {
@@ -167,7 +177,7 @@ const failure = (
     stderr,
   }: { exitCode: number; stdout: string; stderr: string }
 ) => ({
-  output: tail(`${stdout}${stderr}`),
+  output: tail(stripVTControlCharacters(`${stdout}${stderr}`)),
   status: "failed" as const,
   exitCode,
   step,
@@ -282,6 +292,8 @@ const regenerateInSandbox = async (
 
 interface Skip {
   reason: string;
+  /** Whether the output needs no regeneration, or has it already. */
+  upToDate?: boolean;
 }
 
 interface Plan {
@@ -307,7 +319,10 @@ const readConfig = async (
   });
 
   if (source === undefined) {
-    return { reason: `the base branch has no ${REGENERATION_CONFIG_PATH}` };
+    return {
+      reason: `the base branch has no ${REGENERATION_CONFIG_PATH}`,
+      upToDate: true,
+    };
   }
 
   const parsed = parseRegenerationConfig(source);
@@ -433,13 +448,14 @@ const planTargets = async (
   if (triggered.length === 0) {
     return {
       reason: "Renovate's commits change no file that calls for a regeneration",
+      upToDate: true,
     };
   }
 
   const targets = triggered.filter(({ name }) => !completed.has(name));
 
   return targets.length === 0
-    ? { reason: "the head is the bot's regeneration already" }
+    ? { reason: "the head is the bot's regeneration already", upToDate: true }
     : { targets };
 };
 
@@ -557,9 +573,10 @@ export const planRegeneration = async (
 
   const headSha = pullRequest.head.sha;
 
-  const skip = (reason: string): PlannedRegeneration => ({
+  const skip = (reason: string, upToDate = false): PlannedRegeneration => ({
     result: { headSha, reason, status: "skipped" },
     status: "settled",
+    upToDate,
   });
 
   if (!isRenovate(pullRequest.user)) {
@@ -580,7 +597,7 @@ export const planRegeneration = async (
   });
 
   return isSkip(planned)
-    ? skip(planned.reason)
+    ? skip(planned.reason, planned.upToDate)
     : {
         status: "planned",
         work: {

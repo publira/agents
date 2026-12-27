@@ -586,6 +586,27 @@ describe(regenerateGeneratedOutput, () => {
     expect(sandbox.commands).toStrictEqual([]);
   });
 
+  it.each([
+    ["has no declaration", { config: null }, true],
+    ["changes no trigger", { changed: ["package.json"] }, true],
+    [
+      "is regenerated already",
+      { onTop: [{ author: BOT, message: REGENERATION_COMMIT_SUBJECT }] },
+      true,
+    ],
+    ["has an invalid declaration", { config: "command: make\n" }, false],
+    ["is not Renovate's", { user: { login: "ykzts", type: "User" } }, false],
+  ])(
+    "tells whether the output of a pull request that %s is up to date",
+    async (_label, options, upToDate) => {
+      const { octokit } = fakeGitHub({ fixture, ...options });
+
+      await expect(
+        planRegeneration({ ...location, octokit })
+      ).resolves.toMatchObject({ status: "settled", upToDate });
+    }
+  );
+
   it("skips an invalid declaration", async () => {
     const github = fakeGitHub({ config: "command: make\n", fixture });
     const sandbox = localSandbox({ origin: fixture.origin, root });
@@ -657,7 +678,14 @@ describe(regenerateGeneratedOutput, () => {
       ),
       3,
     ],
-    ["command", CONFIG.replace("./gen.sh", "echo broken >&2; exit 4"), 4],
+    [
+      "command",
+      CONFIG.replace(
+        "./gen.sh",
+        String.raw`printf '\033[31mbroken' >&2; exit 4`
+      ),
+      4,
+    ],
   ])(
     "leaves the pull request alone when the %s fails",
     async (step, config, exitCode) => {
@@ -671,9 +699,8 @@ describe(regenerateGeneratedOutput, () => {
           {
             exitCode,
             step,
-            output: expect.stringContaining(
-              step === "setup" ? "no tool" : "broken"
-            ),
+            // Without the color codes a tool writes.
+            output: step === "setup" ? "no tool\n" : "broken",
             status: "failed",
             target: "default",
           },

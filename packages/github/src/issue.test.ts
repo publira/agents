@@ -9,7 +9,10 @@ import {
   getParentIssue,
   issueLocationOf,
   listIssueCommentsWithEditors,
+  findMarkedIssueComment,
+  minimizeIssueComment,
   minimizeOutdatedIssueComments,
+  unminimizeIssueComment,
 } from "./issue.ts";
 
 const comments = "/repos/publira/agents/issues/51/comments";
@@ -274,16 +277,16 @@ const commentNodeStore = (initial: Partial<CommentNode>[], perPage = 100) => {
   const graphql = dynamic(({ body: request }) => {
     const { query, variables } = graphqlRequest.parse(request);
 
-    if (query.includes("minimizeComment")) {
+    if (/minimizeComment/iu.test(query)) {
       const comment = store.find(({ id }) => id === variables.id);
 
       if (comment === undefined) {
         return { data: null, errors: [{ message: "Could not resolve" }] };
       }
 
-      comment.isMinimized = true;
+      comment.isMinimized = !query.includes("unminimizeComment");
 
-      return { data: { minimizeComment: { clientMutationId: null } } };
+      return { data: {} };
     }
 
     const start = variables.after === null ? 0 : Number(variables.after);
@@ -423,6 +426,60 @@ describe(minimizeOutdatedIssueComments, () => {
       minimizeOutdatedIssueComments(octokit, location)
     ).resolves.toBe(0);
     expect(minimized(github.requests)).toStrictEqual(["IC_1", "IC_2"]);
+  });
+});
+
+/** Finds the marked comment among those of publira/agents#51. */
+const findMarked = (nodes: Partial<CommentNode>[]) =>
+  findMarkedIssueComment(
+    createGitHubClient({ fetch: commentNodeStore(nodes).github.fetch }),
+    {
+      author: bot,
+      issueNumber: 51,
+      marker: findingsMarker,
+      owner: "publira",
+      repo: "agents",
+    }
+  );
+
+describe(findMarkedIssueComment, () => {
+  it("returns the author's earliest comment that starts with the marker", async () => {
+    await expect(
+      findMarked([
+        { author: { __typename: "User", login: "ykzts" } },
+        { author: null },
+        { body: `Quoted: ${findingsMarker}` },
+        { isMinimized: true },
+        {},
+      ])
+    ).resolves.toStrictEqual({
+      body: `${findingsMarker}head4 -->\nThe check still fails.`,
+      id: 4,
+      isMinimized: true,
+      nodeId: "IC_4",
+    });
+  });
+
+  it("returns undefined when there is none", async () => {
+    await expect(findMarked([])).resolves.toBeUndefined();
+  });
+});
+
+describe(unminimizeIssueComment, () => {
+  it("shows a comment again that was minimized as resolved", async () => {
+    const { github, store } = commentNodeStore([{}]);
+    const octokit = createGitHubClient({ fetch: github.fetch });
+
+    await minimizeIssueComment(octokit, "IC_1", "RESOLVED");
+
+    expect(store).toMatchObject([{ isMinimized: true }]);
+    expect(github.requests.at(-1)?.body).toMatchObject({
+      query: expect.stringContaining("classifier: RESOLVED"),
+    });
+
+    await unminimizeIssueComment(octokit, "IC_1");
+
+    expect(store).toMatchObject([{ isMinimized: false }]);
   });
 });
 

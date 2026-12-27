@@ -69,16 +69,21 @@ export type {
   EnsureIssueCommentResult,
   IssueCommentWithEditor,
   IssueLocation,
+  MarkedIssueComment,
+  MarkedIssueCommentOptions,
   MinimizeOutdatedIssueCommentsOptions,
 } from "./issue.ts";
 
 export {
   ensureIssueComment,
   findIssueComment,
+  findMarkedIssueComment,
   getParentIssue,
   issueLocationOf,
   listIssueCommentsWithEditors,
+  minimizeIssueComment,
   minimizeOutdatedIssueComments,
+  unminimizeIssueComment,
 } from "./issue.ts";
 
 export type {
