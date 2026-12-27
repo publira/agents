@@ -276,8 +276,8 @@ importers:
         specifier: 10.4.3
         version: 10.4.3
       eve:
-        specifier: 1.25.0
-        version: 1.25.0(ai@7.1.19(zod@4.6.7))(vite@8.4.2(@types/node@26.6.12)(jiti@2.7.0)(yaml@2.9.1))
+        specifier: 1.27.0
+        version: 1.27.0(ai@7.1.19(zod@4.6.7))(vite@8.4.2(@types/node@26.6.12)(jiti@2.7.0)(yaml@2.9.1))
       zod:
         specifier: 'catalog:'
         version: 4.6.7
@@ -2196,8 +2196,8 @@ packages:
     resolution: {integrity: sha512-kVscqXk4OCp68SZ0dkgEKVi6/8ij300KBWTJq32P/dYeWTSwK41WyTxalN1eRmA5Z9UU/LX9D7FWSmV9SAYx6g==}
     engines: {node: '>=0.10.0'}
 
-  eve@1.25.0:
-    resolution: {integrity: sha512-r/vEIGbb59HVP86+dUWs9r/j+SJx4UqPXyV7Qw7GdcmiZy93Ug6YkrZ18QYsd1II8MRfsw69XMXecerR0/JNZQ==}
+  eve@1.27.0:
+    resolution: {integrity: sha512-P/Zxa2Zwl6n/1PFUHnxYeMGQULyeHEhcHYKjwM35I7nA1o6/bQL47oqhrS7678QCTmQSWeZmCmjnE/7hiZBeKQ==}
     engines: {node: '>=24'}
     hasBin: true
     peerDependencies:
@@ -5411,7 +5411,7 @@ snapshots:
 
   esutils@2.0.3: {}
 
-  eve@1.25.0(ai@7.1.19(zod@4.6.7))(vite@8.4.2(@types/node@26.6.12)(jiti@2.7.0)(yaml@2.9.1)):
+  eve@1.27.0(ai@7.1.19(zod@4.6.7))(vite@8.4.2(@types/node@26.6.12)(jiti@2.7.0)(yaml@2.9.1)):
     dependencies:
       '@opentelemetry/api': 1.10.0
       ai: 7.1.19(zod@4.6.7)
