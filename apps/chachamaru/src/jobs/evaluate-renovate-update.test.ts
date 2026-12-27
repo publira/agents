@@ -7,6 +7,7 @@ import type { Log } from "#runtime/log.ts";
 import type { planLintFix } from "./apply-lint-fixes.ts";
 import type { approveEquivalentRenovateUpdate } from "./approve-equivalent-renovate-update.ts";
 import type { autoMergeRenovateUpdate } from "./auto-merge-renovate-update.ts";
+import type { resolveRegenerationFailure } from "./comment-on-regeneration-failure.ts";
 import {
   evaluateRenovateUpdate,
   evaluateRenovateUpdatesEverywhere,
@@ -51,6 +52,12 @@ const setup = ({
         status: "skipped" as const,
       },
       status: "settled" as const,
+      upToDate: true,
+    }),
+  resolve = () =>
+    Promise.resolve({
+      reason: "no comment tells of a failure",
+      status: "left" as const,
     }),
   minimize = () => Promise.resolve(0),
   regeneration = { settledHead: HEAD },
@@ -60,6 +67,7 @@ const setup = ({
   merge?: typeof autoMergeRenovateUpdate;
   sync?: typeof syncDevContainerLockFile;
   plan?: typeof planRegeneration;
+  resolve?: typeof resolveRegenerationFailure;
   regeneration?: RegenerationAccess;
 } = {}) => {
   const minimizeOutdatedQuestions =
@@ -67,6 +75,7 @@ const setup = ({
 
   const syncLockFile = vi.fn<typeof syncDevContainerLockFile>(sync);
   const planOutput = vi.fn<typeof planRegeneration>(plan);
+  const resolveFailure = vi.fn<typeof resolveRegenerationFailure>(resolve);
   const approve = vi.fn<typeof approveEquivalentRenovateUpdate>(approval);
   const autoMerge = vi.fn<typeof autoMergeRenovateUpdate>(merge);
   const log = vi.fn<Log>();
@@ -77,6 +86,7 @@ const setup = ({
     log,
     minimizeOutdatedQuestions,
     planOutput,
+    resolveFailure,
     syncLockFile,
     run: (settings: Partial<RenovateUpdateSettings> = {}) =>
       evaluateRenovateUpdate({
@@ -88,6 +98,7 @@ const setup = ({
           minimizeOutdatedQuestions,
           syncLockFile,
           planRegeneration: planOutput,
+          resolveRegenerationFailure: resolveFailure,
         },
         installationId: 1,
         // Answers with the pull request.
@@ -304,6 +315,89 @@ describe(evaluateRenovateUpdate, () => {
         modelInvoked: false,
         status: "skipped",
       })
+    );
+    expect(approve).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ headSha: HEAD })
+    );
+  });
+
+  it("resolves the comment on an earlier failure once the output is current", async () => {
+    const { approve, log, resolveFailure, run } = setup({
+      regeneration: { start: vi.fn<StartRegeneration>() },
+      resolve: () =>
+        Promise.resolve({ comment: { id: 7 }, status: "resolved" as const }),
+    });
+
+    await run();
+
+    expect(resolveFailure).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        botLogin: BOT,
+        dryRun: false,
+        headSha: HEAD,
+        pullNumber: 31,
+      })
+    );
+    expect(log).toHaveBeenCalledWith(
+      "info",
+      "Regeneration failure comment evaluated",
+      expect.objectContaining({
+        comment: 7,
+        job: "regenerate-generated-output",
+        status: "resolved",
+      })
+    );
+    expect(approve).toHaveBeenCalledOnce();
+  });
+
+  it("logs nothing of the comment when there is none", async () => {
+    const { log, resolveFailure, run } = setup({
+      regeneration: { start: vi.fn<StartRegeneration>() },
+    });
+
+    await run();
+
+    expect(resolveFailure).toHaveBeenCalledOnce();
+    expect(log).not.toHaveBeenCalledWith(
+      expect.anything(),
+      expect.stringContaining("failure comment"),
+      expect.anything()
+    );
+  });
+
+  it("leaves the comment when it cannot tell whether the output is current", async () => {
+    const { approve, resolveFailure, run } = setup({
+      plan: () =>
+        Promise.resolve({
+          result: {
+            headSha: HEAD,
+            reason: "command: is missing",
+            status: "skipped" as const,
+          },
+          status: "settled" as const,
+          upToDate: false,
+        }),
+      regeneration: { start: vi.fn<StartRegeneration>() },
+    });
+
+    await run();
+
+    expect(resolveFailure).not.toHaveBeenCalled();
+    expect(approve).toHaveBeenCalledOnce();
+  });
+
+  it("warns when the comment could not be resolved and still evaluates", async () => {
+    const { approve, log, run } = setup({
+      regeneration: { start: vi.fn<StartRegeneration>() },
+      resolve: () => Promise.reject(new Error("Server Error")),
+    });
+
+    await run();
+
+    expect(log).toHaveBeenCalledWith(
+      "warn",
+      "Regeneration failure comment not kept",
+      expect.objectContaining({ error: "Server Error" })
     );
     expect(approve).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ headSha: HEAD })

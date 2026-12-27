@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Log } from "#runtime/log.ts";
 import type { SessionSandbox } from "#sandbox/session.ts";
 
+import type { commentOnRegenerationFailure } from "./comment-on-regeneration-failure.ts";
 import type { evaluateRenovateUpdate } from "./evaluate-renovate-update.ts";
 import type {
   regenerateGeneratedOutput,
@@ -48,6 +49,13 @@ const setup = (job: typeof regenerateGeneratedOutput) => {
   const log = vi.fn<Log>();
   const regenerate = vi.fn<typeof regenerateGeneratedOutput>(job);
 
+  const comment = vi.fn<typeof commentOnRegenerationFailure>(() =>
+    Promise.resolve({
+      reason: "no comment tells of a failure",
+      status: "left",
+    })
+  );
+
   const evaluate = vi.fn<typeof evaluateRenovateUpdate>(() =>
     Promise.resolve()
   );
@@ -65,6 +73,7 @@ const setup = (job: typeof regenerateGeneratedOutput) => {
   };
 
   return {
+    comment,
     evaluate,
     log,
     octokit,
@@ -75,7 +84,7 @@ const setup = (job: typeof regenerateGeneratedOutput) => {
     ) =>
       regenerateAndEvaluate(target, {
         app,
-        jobs: { evaluate, regenerate },
+        jobs: { comment, evaluate, regenerate },
         log,
         openSandbox: () => Promise.resolve(sandbox),
         settings,
@@ -97,7 +106,7 @@ describe(regenerateAndEvaluate, () => {
       dryRun: false,
       octokit,
     });
-    expect(log).toHaveBeenCalledExactlyOnceWith(
+    expect(log).toHaveBeenCalledWith(
       "info",
       "Generated output regeneration evaluated",
       expect.objectContaining({
@@ -143,7 +152,7 @@ describe(regenerateAndEvaluate, () => {
 
     await run();
 
-    expect(log).toHaveBeenCalledExactlyOnceWith(
+    expect(log).toHaveBeenCalledWith(
       "info",
       "Generated output regeneration evaluated",
       expect.objectContaining({
@@ -169,7 +178,7 @@ describe(regenerateAndEvaluate, () => {
 
     await run();
 
-    expect(log).toHaveBeenCalledExactlyOnceWith(
+    expect(log).toHaveBeenCalledWith(
       "warn",
       "Generated output regeneration evaluated",
       expect.objectContaining({
@@ -178,6 +187,55 @@ describe(regenerateAndEvaluate, () => {
         step: "command",
         target: "codegen",
       })
+    );
+    expect(evaluate).toHaveBeenCalledOnce();
+  });
+
+  it("comments on the outcome before it evaluates the rest", async () => {
+    const { comment, evaluate, log, octokit, run } = setup(() =>
+      evaluated({ ignoredPaths: [], status: "unchanged", target: "codegen" })
+    );
+
+    await run();
+
+    expect(comment).toHaveBeenCalledExactlyOnceWith({
+      botLogin: BOT,
+      dryRun: false,
+      owner: "publira",
+      pullNumber: 31,
+      repo: "agents",
+      result: await evaluated({
+        ignoredPaths: [],
+        status: "unchanged",
+        target: "codegen",
+      }),
+      octokit,
+    });
+    expect(log).toHaveBeenLastCalledWith(
+      "info",
+      "Regeneration failure comment evaluated",
+      expect.objectContaining({
+        job: "regenerate-generated-output",
+        reason: "no comment tells of a failure",
+        status: "left",
+      })
+    );
+    expect(comment).toHaveBeenCalledBefore(evaluate);
+  });
+
+  it("still evaluates when the comment failed", async () => {
+    const { comment, evaluate, log, run } = setup(() =>
+      evaluated({ ignoredPaths: [], status: "unchanged", target: "codegen" })
+    );
+
+    comment.mockRejectedValue(new Error("Server Error"));
+
+    await run();
+
+    expect(log).toHaveBeenLastCalledWith(
+      "warn",
+      "Regeneration failure comment not kept",
+      expect.objectContaining({ error: "Server Error" })
     );
     expect(evaluate).toHaveBeenCalledOnce();
   });

@@ -3,6 +3,10 @@ import { createRepositoryReadToken } from "@publira/github";
 import { loggableFailure, withFields } from "#runtime/log.ts";
 import type { Log } from "#runtime/log.ts";
 
+import {
+  commentOnRegenerationFailure,
+  summarizeRegenerationComment,
+} from "./comment-on-regeneration-failure.ts";
 import { evaluateRenovateUpdate } from "./evaluate-renovate-update.ts";
 import type {
   RegenerationSessionTarget,
@@ -24,6 +28,7 @@ export interface RegenerationSessionOptions extends Omit<
   settings: RenovateUpdateSettings;
   /** Replaced in tests. */
   jobs?: Partial<{
+    comment: typeof commentOnRegenerationFailure;
     evaluate: typeof evaluateRenovateUpdate;
     regenerate: typeof regenerateGeneratedOutput;
   }>;
@@ -52,11 +57,12 @@ const logResult = (
 };
 
 /**
- * What the session of a regeneration does: regenerates the output, and,
- * unless the bot moved the head by it, or would in a dry run, evaluates the
- * rest of the pull request, which the evaluation that started the session
- * left to it. A moved head is evaluated on its push. It logs each outcome or
- * failure and does not throw.
+ * What the session of a regeneration does: regenerates the output, keeps the
+ * comment that tells the maintainers of a failure up to date, and, unless the
+ * bot moved the head by it, or would in a dry run, evaluates the rest of the
+ * pull request, which the evaluation that started the session left to it. A
+ * moved head is evaluated on its push. It logs each outcome or failure and
+ * does not throw.
  */
 export const regenerateAndEvaluate = async (
   target: RegenerationSessionTarget,
@@ -66,6 +72,7 @@ export const regenerateAndEvaluate = async (
     settings,
     log,
     jobs: {
+      comment = commentOnRegenerationFailure,
       evaluate = evaluateRenovateUpdate,
       regenerate = regenerateGeneratedOutput,
     } = {},
@@ -96,6 +103,30 @@ export const regenerateAndEvaluate = async (
 
       const deferred = regenerationMovesHead(result);
       logResult(regenerationLog, result, deferred);
+
+      try {
+        const commented = await comment({
+          botLogin,
+          dryRun,
+          octokit,
+          owner,
+          pullNumber,
+          repo,
+          result,
+        });
+
+        regenerationLog(
+          "info",
+          "Regeneration failure comment evaluated",
+          summarizeRegenerationComment(commented)
+        );
+      } catch (error) {
+        // The regeneration stands, and the next one comments again.
+        regenerationLog("warn", "Regeneration failure comment not kept", {
+          ...loggableFailure.safeParse(error).data,
+          modelInvoked: false,
+        });
+      }
 
       if (deferred) {
         return;

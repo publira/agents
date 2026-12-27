@@ -17,6 +17,10 @@ import {
   autoMergeRenovateUpdate,
   summarizeAutoMergeResult,
 } from "./auto-merge-renovate-update.ts";
+import {
+  resolveRegenerationFailure,
+  summarizeRegenerationComment,
+} from "./comment-on-regeneration-failure.ts";
 import { minimizeOutdatedReleaseAgeQuestions } from "./exempt-release-age-violations.ts";
 import type { StartLintFix } from "./lint-fix-session.ts";
 import {
@@ -37,6 +41,7 @@ export interface RenovateUpdateJobs {
   minimizeOutdatedQuestions: typeof minimizeOutdatedReleaseAgeQuestions;
   syncLockFile: typeof syncDevContainerLockFile;
   planRegeneration: typeof planRegeneration;
+  resolveRegenerationFailure: typeof resolveRegenerationFailure;
   approve: typeof approveEquivalentRenovateUpdate;
   autoMerge: typeof autoMergeRenovateUpdate;
 }
@@ -113,8 +118,10 @@ interface RegenerationOptions {
   pullNumber: number;
   reviewer: string;
   installationId: number;
+  dryRun: boolean;
   log: Log;
   plan: typeof planRegeneration;
+  resolveFailure: typeof resolveRegenerationFailure;
 }
 
 /** Whether approval and auto-merge wait, or the head they may decide on. */
@@ -127,12 +134,60 @@ type RegenerationVerdict =
     };
 
 /**
+ * Minimizes the comment on an earlier failure of a pull request that needs no
+ * regeneration any more, or has it already: no session that could do so
+ * starts for it.
+ */
+const resolveEarlierFailure = async (
+  headSha: string,
+  {
+    octokit,
+    owner,
+    repo,
+    pullNumber,
+    reviewer,
+    dryRun,
+    log,
+    resolveFailure,
+  }: RegenerationOptions
+): Promise<void> => {
+  try {
+    const result = await resolveFailure({
+      botLogin: reviewer,
+      dryRun,
+      headSha,
+      octokit,
+      owner,
+      pullNumber,
+      repo,
+    });
+
+    // Only a change is worth a line: most pull requests have no comment.
+    if (result.status !== "left") {
+      log(
+        "info",
+        "Regeneration failure comment evaluated",
+        summarizeRegenerationComment(result)
+      );
+    }
+  } catch (error) {
+    // The comment only stays expanded, until the next evaluation.
+    log("warn", "Regeneration failure comment not kept", {
+      ...loggableFailure.safeParse(error).data,
+      modelInvoked: false,
+    });
+  }
+};
+
+/**
  * Starts the regeneration of a pull request's generated output when it calls
  * for one, which the rest then waits for.
  */
 const startRegeneration = async (
   start: StartRegeneration,
-  {
+  options: RegenerationOptions
+): Promise<RegenerationVerdict> => {
+  const {
     octokit,
     owner,
     repo,
@@ -141,8 +196,8 @@ const startRegeneration = async (
     installationId,
     log,
     plan,
-  }: RegenerationOptions
-): Promise<RegenerationVerdict> => {
+  } = options;
+
   let planned: PlannedRegeneration;
 
   try {
@@ -171,6 +226,10 @@ const startRegeneration = async (
         ...summary,
         evaluationDeferred: false,
       });
+    }
+
+    if (planned.upToDate) {
+      await resolveEarlierFailure(planned.result.headSha, options);
     }
 
     return { headSha: planned.result.headSha, waits: false };
@@ -349,6 +408,7 @@ export const evaluateRenovateUpdate = async ({
     minimizeOutdatedQuestions = minimizeOutdatedReleaseAgeQuestions,
     syncLockFile = syncDevContainerLockFile,
     planRegeneration: plan = planRegeneration,
+    resolveRegenerationFailure: resolveFailure = resolveRegenerationFailure,
     approve = approveEquivalentRenovateUpdate,
     autoMerge = autoMergeRenovateUpdate,
   } = {},
@@ -465,12 +525,14 @@ export const evaluateRenovateUpdate = async ({
 
   const verdict = await checkRegeneration(regeneration, {
     log: withFields(log, { ...fields, job: "regenerate-generated-output" }),
+    dryRun,
     installationId,
     octokit,
     owner,
     plan,
     pullNumber,
     repo,
+    resolveFailure,
     reviewer,
   });
 
