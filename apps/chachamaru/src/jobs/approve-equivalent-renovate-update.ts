@@ -680,8 +680,9 @@ const checkDescription = async ({
       };
 };
 
-// The regenerations the repository declares on the base branch, whose
-// generated output the bot may commit; none without a valid declaration.
+// The regenerations the repository declares at the tip of the base branch,
+// where the regeneration reads them too, whose generated output the bot may
+// commit; none without a valid declaration.
 const readRegeneration = async ({
   octokit,
   owner,
@@ -690,7 +691,7 @@ const readRegeneration = async ({
 }: PullRequestContext) => {
   const source = await readOptionalRepositoryFile(octokit, {
     path: REGENERATION_CONFIG_PATH,
-    ref: pullRequest.base.sha,
+    ref: `refs/heads/${pullRequest.base.ref}`,
     owner,
     repo,
   });

@@ -108,7 +108,7 @@ interface Scenario {
   pullFiles?: readonly string[];
   /** The files each commit changes, by SHA. */
   commitFiles?: Readonly<Record<string, readonly string[]>>;
-  /** The base branch's `.chachamaru/regenerate.yml`. */
+  /** The `.chachamaru/regenerate.yml` at the tip of the base branch. */
   regenerationConfig?: string;
 }
 
@@ -225,7 +225,7 @@ const fakeGitHub = ({
       route === "GET /repos/publira/agents/contents/.chachamaru/regenerate.yml"
     ) {
       return regenerationConfig === undefined ||
-        url.searchParams.get("ref") !== "base"
+        url.searchParams.get("ref") !== "refs/heads/main"
         ? Response.json({ message: "Not Found" }, { status: 404 })
         : {
             content: Buffer.from(regenerationConfig).toString("base64"),
