@@ -204,8 +204,12 @@ interface GitHubOptions {
   fixture: Fixture;
   private?: boolean;
   user?: { login: string; type: string };
-  /** The base branch's declaration; `null` for none. */
+  /** The declaration at the tip of the base branch; `null` for none. */
   config?: string | null;
+  /** The declaration at the pull request's `base.sha`, behind that tip. */
+  oldConfig?: string | null;
+  /** The declaration at the pull request's head. */
+  headConfig?: string | null;
   /** The files Renovate's commit changes. */
   changed?: readonly string[];
   /**
@@ -226,12 +230,17 @@ const file = (content: string) =>
 
 const notFound = () => Response.json({ message: "Not Found" }, { status: 404 });
 
+const fileOrNotFound = (content: string | null | undefined) =>
+  content === undefined || content === null ? notFound() : file(content);
+
 // Answers the GitHub API and records the writes.
 const fakeGitHub = ({
   fixture,
   private: isPrivate = false,
   user = { login: "renovate[bot]", type: "Bot" },
   config = CONFIG,
+  oldConfig = config,
+  headConfig = config,
   changed = ["buf.gen.yaml"],
   onTop = [],
   moved = false,
@@ -282,9 +291,13 @@ const fakeGitHub = ({
       }
 
       case `GET ${repository}/contents/.chachamaru/regenerate.yml`: {
-        return Promise.resolve(
-          config === null || ref !== fixture.baseSha ? notFound() : file(config)
-        );
+        const declared = new Map([
+          ["refs/heads/main", config],
+          [fixture.baseSha, oldConfig],
+          [fixture.headSha, headConfig],
+        ]).get(ref ?? "");
+
+        return Promise.resolve(fileOrNotFound(declared));
       }
 
       case `GET ${repository}/contents/.github/workflows/ci.yml`: {
@@ -606,6 +619,52 @@ describe(regenerateGeneratedOutput, () => {
       ).resolves.toMatchObject({ status: "settled", upToDate });
     }
   );
+
+  it.each([
+    ["fixed", `${CONFIG}timeout: 90\n`],
+    ["added", null],
+  ])(
+    "reads a declaration %s on the base branch since the pull request's base",
+    async (_label, oldConfig) => {
+      const { octokit } = fakeGitHub({ fixture, oldConfig });
+
+      await expect(
+        planRegeneration({ ...location, octokit })
+      ).resolves.toMatchObject({
+        status: "planned",
+        work: { targets: [{ command: "./gen.sh", timeout: 120 }] },
+      });
+    }
+  );
+
+  it("ignores a declaration only the pull request changes", async () => {
+    const { octokit } = fakeGitHub({
+      headConfig: `${CONFIG}timeout: 90\n`,
+      fixture,
+    });
+
+    await expect(
+      planRegeneration({ ...location, octokit })
+    ).resolves.toMatchObject({
+      status: "planned",
+      work: { targets: [{ timeout: 120 }] },
+    });
+  });
+
+  it("ignores a declaration only the pull request adds", async () => {
+    const { octokit } = fakeGitHub({
+      config: null,
+      headConfig: CONFIG,
+      fixture,
+    });
+
+    await expect(
+      planRegeneration({ ...location, octokit })
+    ).resolves.toMatchObject({
+      result: { reason: "the base branch has no .chachamaru/regenerate.yml" },
+      status: "settled",
+    });
+  });
 
   it("skips an invalid declaration", async () => {
     const github = fakeGitHub({ config: "command: make\n", fixture });

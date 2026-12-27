@@ -302,18 +302,25 @@ interface Plan {
 }
 
 interface PullRequestRefs {
+  /** The base branch's name, whose tip has the current declaration. */
+  baseBranch: string;
+  /** The base GitHub recorded, which may be behind the branch's tip. */
   baseSha: string;
   headSha: string;
 }
 
-/** Reads the declaration from the base branch, or why there is none. */
+/**
+ * Reads the declaration from the tip of the base branch, or why there is
+ * none. The pull request's `base.sha` does not follow the branch, so a fix of
+ * the declaration would not reach the pull requests already open.
+ */
 const readConfig = async (
   { octokit, owner, repo }: PlanRegenerationOptions,
-  baseSha: string
+  baseBranch: string
 ): Promise<RegenerationConfig | Skip> => {
   const source = await readOptionalRepositoryFile(octokit, {
     path: REGENERATION_CONFIG_PATH,
-    ref: baseSha,
+    ref: `refs/heads/${baseBranch}`,
     owner,
     repo,
   });
@@ -415,10 +422,10 @@ const completedTargets = (
  */
 const planTargets = async (
   options: PlanRegenerationOptions,
-  { baseSha, headSha }: PullRequestRefs
+  { baseBranch, baseSha, headSha }: PullRequestRefs
 ): Promise<Plan | Skip> => {
   const { octokit, owner, repo, botLogin } = options;
-  const config = await readConfig(options, baseSha);
+  const config = await readConfig(options, baseBranch);
 
   if (isSkip(config)) {
     return config;
@@ -557,8 +564,8 @@ const contentOf =
  * Decides what to regenerate on a Renovate pull request, from what GitHub
  * tells: the targets whose files, such as a generator's pinned version, it
  * changes, as the repository declares them in
- * {@link REGENERATION_CONFIG_PATH} on the base branch, except those the bot's
- * regeneration commits on top of the head completed.
+ * {@link REGENERATION_CONFIG_PATH} at the tip of the base branch, except those
+ * the bot's regeneration commits on top of the head completed.
  */
 export const planRegeneration = async (
   options: PlanRegenerationOptions
@@ -592,6 +599,7 @@ export const planRegeneration = async (
   }
 
   const planned = await planTargets(options, {
+    baseBranch: pullRequest.base.ref,
     baseSha: pullRequest.base.sha,
     headSha,
   });
