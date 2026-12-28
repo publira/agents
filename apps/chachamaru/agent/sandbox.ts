@@ -22,7 +22,9 @@ export default defineSandbox(async () => {
   });
 
   // eve's image has npm but no pnpm; Corepack runs the version that the
-  // repository's `packageManager` names.
+  // repository's `packageManager` or `devEngines.packageManager` declares.
+  // `npm` stays the image's, because Corepack's would refuse to run in a
+  // repository that declares pnpm.
   const { exitCode, stderr } = await sandbox.run({
     command: "sudo corepack enable pnpm",
   });

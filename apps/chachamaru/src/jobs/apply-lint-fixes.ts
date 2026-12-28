@@ -64,24 +64,30 @@ const MODEL_FILES_FIX_TIMEOUT_MS = 30_000;
 const MODEL_INPUT_LIMIT = 20_000;
 
 // How each package manager installs the locked dependencies and runs a
-// binary of them.
-const PACKAGE_MANAGER_ARGS: Record<
+// binary of them, in the version the repository declares. `pnpm` is
+// Corepack's, while `npm` is the one the sandbox has, which refuses to run
+// when `devEngines.packageManager` declares another version, so npm goes
+// through Corepack by name.
+const PACKAGE_MANAGER_COMMANDS: Record<
   LintPackageManager,
-  { install: string[]; exec: string[] }
+  { install: [string, ...string[]]; exec: [string, ...string[]] }
 > = {
-  npm: { exec: ["exec", "--no", "--"], install: ["ci"] },
-  pnpm: { exec: ["exec"], install: ["install", "--frozen-lockfile"] },
+  npm: {
+    exec: ["corepack", "npm", "exec", "--no", "--"],
+    install: ["corepack", "npm", "ci"],
+  },
+  pnpm: {
+    exec: ["pnpm", "exec"],
+    install: ["pnpm", "install", "--frozen-lockfile"],
+  },
 };
 
 // The command that runs `ultracite check`, as the model and the comment name
 // it.
 const checkCommand = (packageManager: LintPackageManager) =>
-  [
-    packageManager,
-    ...PACKAGE_MANAGER_ARGS[packageManager].exec,
-    "ultracite",
-    "check",
-  ].join(" ");
+  [...PACKAGE_MANAGER_COMMANDS[packageManager].exec, "ultracite", "check"].join(
+    " "
+  );
 
 // The exit codes of `ultracite fix` that tell it ran: 1 means findings
 // remain that it does not fix, whether it fixed others or not. It is also
@@ -381,14 +387,17 @@ const lintCommands = (
   sandbox: SessionSandbox,
   packageManager: LintPackageManager
 ) => {
-  const { install, exec } = PACKAGE_MANAGER_ARGS[packageManager];
+  const { install, exec } = PACKAGE_MANAGER_COMMANDS[packageManager];
 
-  const run = (args: readonly string[], timeoutMs: number) =>
+  const run = (
+    [cmd, ...args]: readonly [string, ...string[]],
+    timeoutMs: number
+  ) =>
     sandbox.run({
-      cmd: packageManager,
       cwd: sandbox.worktree,
       env: { CI: "true", NO_COLOR: "1" },
       args,
+      cmd,
       timeoutMs,
     });
 

@@ -1,4 +1,5 @@
 import { parseRootPackageJson } from "./root-package-json.ts";
+import type { RootPackageJson } from "./root-package-json.ts";
 
 /** The subject of the bot's commit of the automatic lint fixes. */
 export const LINT_FIX_COMMIT_SUBJECT =
@@ -7,9 +8,8 @@ export const LINT_FIX_COMMIT_SUBJECT =
 /** The package managers whose commands the bot runs the lint tools with. */
 export type LintPackageManager = "npm" | "pnpm";
 
-const isLintPackageManager = (
-  name: string | undefined
-): name is LintPackageManager => name === "npm" || name === "pnpm";
+const isLintPackageManager = (name: string): name is LintPackageManager =>
+  name === "npm" || name === "pnpm";
 
 // The linter whose `check` and `fix` the bot runs.
 const ULTRACITE = "ultracite";
@@ -19,9 +19,73 @@ export type LintSetupVerdict =
   | { result: "skipped"; reason: string };
 
 /**
+ * Reads which package manager a manifest declares, in the top-level
+ * `packageManager`, in `devEngines.packageManager`, or in both when they
+ * agree. The bot never guesses one, such as from a lock file.
+ */
+const readPackageManager = ({
+  packageManager,
+  devEnginesPackageManager,
+}: Pick<RootPackageJson, "devEnginesPackageManager" | "packageManager">):
+  | { name: LintPackageManager }
+  | { reason: string } => {
+  if (devEnginesPackageManager.kind === "malformed") {
+    return { reason: "devEngines.packageManager is malformed" };
+  }
+
+  if (packageManager !== undefined) {
+    const name = packageManager.split("@", 1)[0] ?? "";
+
+    let devEnginesNames = [name];
+
+    if (devEnginesPackageManager.kind === "single") {
+      devEnginesNames = [devEnginesPackageManager.name];
+    } else if (devEnginesPackageManager.kind === "list") {
+      devEnginesNames = devEnginesPackageManager.names;
+    }
+
+    if (!devEnginesNames.includes(name)) {
+      return {
+        reason: `packageManager names ${packageManager}, but devEngines.packageManager names ${devEnginesNames.join(", ")}`,
+      };
+    }
+
+    return isLintPackageManager(name)
+      ? { name }
+      : {
+          reason: `packageManager names ${packageManager}, neither pnpm nor npm`,
+        };
+  }
+
+  if (devEnginesPackageManager.kind === "absent") {
+    return {
+      reason:
+        "the root package.json names no package manager in packageManager or devEngines.packageManager",
+    };
+  }
+
+  // Corepack ignores a list, even of one entry, and would run a version of
+  // its own choice instead of a declared one.
+  if (devEnginesPackageManager.kind === "list") {
+    return {
+      reason:
+        "devEngines.packageManager is a list, which does not settle on one package manager",
+    };
+  }
+
+  const { name } = devEnginesPackageManager;
+
+  return isLintPackageManager(name)
+    ? { name }
+    : {
+        reason: `devEngines.packageManager names ${name}, neither pnpm nor npm`,
+      };
+};
+
+/**
  * Reads how a repository lints from its root `package.json`: whether it
- * depends on ultracite, and which package manager `packageManager` names,
- * which installs it and runs it.
+ * depends on ultracite, and which package manager it declares, which installs
+ * it and runs it.
  */
 export const readLintSetup = (source: string): LintSetupVerdict => {
   const parsed = parseRootPackageJson(source);
@@ -37,20 +101,11 @@ export const readLintSetup = (source: string): LintSetupVerdict => {
     };
   }
 
-  const { packageManager } = parsed.packageJson;
-  const name = packageManager?.split("@", 1)[0];
+  const packageManager = readPackageManager(parsed.packageJson);
 
-  if (!isLintPackageManager(name)) {
-    return {
-      reason:
-        packageManager === undefined
-          ? "the root package.json names no packageManager"
-          : `packageManager names ${packageManager}, neither pnpm nor npm`,
-      result: "skipped",
-    };
-  }
-
-  return { packageManager: name, result: "ultracite" };
+  return "reason" in packageManager
+    ? { reason: packageManager.reason, result: "skipped" }
+    : { packageManager: packageManager.name, result: "ultracite" };
 };
 
 /** A tool ultracite ran that a signal killed, as ultracite's output says. */

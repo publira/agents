@@ -44,17 +44,26 @@ const graphqlRequest = z.object({
 const BRANCH = "renovate/oxc";
 const repository = "/repos/publira/comic-viewer";
 
-const manifest = (packageManager: string) =>
+interface PackageManagerFields {
+  devEngines?: {
+    packageManager: { name: string; onFail?: string; version?: string };
+  };
+  packageManager?: string;
+}
+
+const manifestWith = (fields: PackageManagerFields) =>
   `${JSON.stringify(
     {
       devDependencies: { ultracite: "7.12.4" },
       name: "comic-viewer",
       private: true,
-      packageManager,
+      ...fields,
     },
     null,
     2
   )}\n`;
+
+const manifest = (packageManager: string) => manifestWith({ packageManager });
 
 // Stands in for ultracite. `check` fails on a Markdown or JSON file Git
 // tracks that has trailing whitespace, which `fix` removes, and on a
@@ -125,12 +134,17 @@ exit 2
 `;
 
 const NPM = `#!/bin/sh
-echo "npm $*" >> "$HOME/calls"
+echo "\${VIA:-}npm $*" >> "$HOME/calls"
 case "$1" in
   ci) mkdir -p node_modules; exit "\${INSTALL_EXIT_CODE:-0}";;
   exec) shift 3; exec "$@";;
 esac
 exit 2
+`;
+
+// Stands in for Corepack, which runs the package manager it is given.
+const COREPACK = `#!/bin/sh
+VIA="corepack " exec "$@"
 `;
 
 const runGit = (cwd: string, ...args: string[]) => {
@@ -232,6 +246,7 @@ const localSandbox = ({
   mkdirSync(bin, { recursive: true });
 
   for (const [name, script] of Object.entries({
+    corepack: COREPACK,
     npm: NPM,
     pnpm: PNPM,
     ultracite: ULTRACITE,
@@ -719,12 +734,49 @@ describe(prepareLintFix, () => {
       { paths: ["README.md"], status: "would-commit" }
     );
     expect(sandbox.calls()).toStrictEqual([
-      "npm ci",
-      "npm exec --no -- ultracite check",
-      "npm exec --no -- ultracite fix",
-      "npm exec --no -- ultracite check",
+      "corepack npm ci",
+      "corepack npm exec --no -- ultracite check",
+      "corepack npm exec --no -- ultracite fix",
+      "corepack npm exec --no -- ultracite check",
     ]);
   });
+
+  it.each([
+    [
+      { name: "pnpm", onFail: "download", version: "12.31.0" },
+      [
+        "pnpm install --frozen-lockfile",
+        "pnpm exec ultracite check",
+        "pnpm exec ultracite fix",
+        "pnpm exec ultracite check",
+      ],
+    ],
+    [
+      { name: "npm", version: "^12.2.0" },
+      [
+        "corepack npm ci",
+        "corepack npm exec --no -- ultracite check",
+        "corepack npm exec --no -- ultracite fix",
+        "corepack npm exec --no -- ultracite check",
+      ],
+    ],
+  ])(
+    "fixes a repository that declares only devEngines.packageManager %j",
+    async (packageManager, calls) => {
+      commitToFixture(fixture, {
+        "package.json": manifestWith({ devEngines: { packageManager } }),
+      });
+      const github = fakeGitHub({ fixture });
+      const sandbox = localSandbox({ origin: fixture.origin, root });
+
+      await expect(run(github, sandbox)).resolves.toMatchObject({
+        checkPassed: true,
+        paths: ["README.md"],
+        status: "committed",
+      });
+      expect(sandbox.calls()).toStrictEqual(calls);
+    }
+  );
 
   it("commits what it fixed when findings remain, with the check's output", async () => {
     commitToFixture(fixture, {
@@ -884,6 +936,15 @@ describe(prepareLintFix, () => {
     [
       "packageManager names yarn@4.9.0, neither pnpm nor npm",
       { manifest: manifest("yarn@4.9.0") },
+    ],
+    [
+      "packageManager names npm@12.2.0, but devEngines.packageManager names pnpm",
+      {
+        manifest: manifestWith({
+          devEngines: { packageManager: { name: "pnpm" } },
+          packageManager: "npm@12.2.0",
+        }),
+      },
     ],
     [
       "no check on the head failed",

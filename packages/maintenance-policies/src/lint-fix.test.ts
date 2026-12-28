@@ -11,17 +11,22 @@ import {
 interface Manifest {
   dependencies?: Readonly<Record<string, string>>;
   devDependencies?: Readonly<Record<string, string>>;
+  devEngines?: unknown;
   packageManager?: string;
 }
 
 const manifest = (fields: Manifest) =>
   JSON.stringify({ name: "repository", private: true, ...fields });
 
+const ULTRACITE = { ultracite: "7.12.4" };
+
 describe(readLintSetup, () => {
   it.each([
     ["pnpm", "pnpm@12.10.1"],
     ["pnpm", "pnpm@12.10.1+sha512.abcdef"],
+    ["pnpm", "pnpm@^12.0.0"],
     ["npm", "npm@12.2.0"],
+    ["npm", "npm@>=11"],
   ] as const)("reads %s from %s", (packageManager, field) => {
     expect(
       readLintSetup(
@@ -31,6 +36,79 @@ describe(readLintSetup, () => {
         })
       )
     ).toStrictEqual({ packageManager, result: "ultracite" });
+  });
+
+  it.each(
+    (["pnpm", "npm"] as const).flatMap((name) =>
+      [undefined, "12.2.0", "^12.0.0", ">=11 <13"].flatMap((version) =>
+        [undefined, "ignore", "warn", "error", "download"].map(
+          (onFail) => [name, version, onFail] as const
+        )
+      )
+    )
+  )(
+    "reads %s from devEngines.packageManager with version %s and onFail %s",
+    (name, version, onFail) => {
+      expect(
+        readLintSetup(
+          manifest({
+            devDependencies: ULTRACITE,
+            devEngines: { packageManager: { name, onFail, version } },
+          })
+        )
+      ).toStrictEqual({ packageManager: name, result: "ultracite" });
+    }
+  );
+
+  it.each([
+    ["the same package manager", { packageManager: { name: "pnpm" } }],
+    [
+      "a list with the same package manager",
+      { packageManager: [{ name: "npm" }, { name: "pnpm", version: "^12" }] },
+    ],
+    ["only a runtime", { runtime: { name: "node", version: "26.15.1" } }],
+    ["null", null],
+    ["a null package manager", { packageManager: null }],
+  ])("reads packageManager beside devEngines with %s", (_, devEngines) => {
+    expect(
+      readLintSetup(
+        manifest({
+          devDependencies: ULTRACITE,
+          packageManager: "pnpm@12.10.1",
+          devEngines,
+        })
+      )
+    ).toStrictEqual({ packageManager: "pnpm", result: "ultracite" });
+  });
+
+  it.each([
+    ["not an object", "pnpm"],
+    ["a list", [{ packageManager: { name: "pnpm" } }]],
+    ["a string as package manager", { packageManager: "pnpm@12.10.1" }],
+    ["no name", { packageManager: { version: "12.10.1" } }],
+    ["an empty name", { packageManager: { name: "" } }],
+    ["a version in the name", { packageManager: { name: "pnpm@12.10.1" } }],
+    ["a number as version", { packageManager: { name: "pnpm", version: 12 } }],
+    ["an empty list", { packageManager: [] }],
+    ["a malformed entry", { packageManager: [{ name: "pnpm" }, "npm"] }],
+  ])("skips when devEngines is malformed: %s", (_, devEngines) => {
+    const skipped = {
+      reason: "devEngines.packageManager is malformed",
+      result: "skipped",
+    };
+
+    expect(
+      readLintSetup(manifest({ devDependencies: ULTRACITE, devEngines }))
+    ).toStrictEqual(skipped);
+    expect(
+      readLintSetup(
+        manifest({
+          devDependencies: ULTRACITE,
+          packageManager: "pnpm@12.10.1",
+          devEngines,
+        })
+      )
+    ).toStrictEqual(skipped);
   });
 
   it("reads ultracite from the dependencies too", () => {
@@ -55,8 +133,49 @@ describe(readLintSetup, () => {
       }),
     ],
     [
-      "the root package.json names no packageManager",
-      manifest({ devDependencies: { ultracite: "7.12.4" } }),
+      "the root package.json does not depend on ultracite",
+      manifest({ devEngines: { packageManager: { name: "pnpm" } } }),
+    ],
+    [
+      "the root package.json names no package manager in packageManager or devEngines.packageManager",
+      manifest({ devDependencies: ULTRACITE }),
+    ],
+    [
+      "the root package.json names no package manager in packageManager or devEngines.packageManager",
+      manifest({
+        devDependencies: ULTRACITE,
+        devEngines: { runtime: { name: "node" } },
+      }),
+    ],
+    [
+      "devEngines.packageManager names yarn, neither pnpm nor npm",
+      manifest({
+        devDependencies: ULTRACITE,
+        devEngines: { packageManager: { name: "yarn", version: "4.9.0" } },
+      }),
+    ],
+    [
+      "devEngines.packageManager is a list, which does not settle on one package manager",
+      manifest({
+        devDependencies: ULTRACITE,
+        devEngines: { packageManager: [{ name: "pnpm" }, { name: "npm" }] },
+      }),
+    ],
+    [
+      "packageManager names pnpm@12.10.1, but devEngines.packageManager names npm",
+      manifest({
+        devDependencies: ULTRACITE,
+        devEngines: { packageManager: { name: "npm" } },
+        packageManager: "pnpm@12.10.1",
+      }),
+    ],
+    [
+      "packageManager names pnpm@12.10.1, but devEngines.packageManager names npm, yarn",
+      manifest({
+        devDependencies: ULTRACITE,
+        devEngines: { packageManager: [{ name: "npm" }, { name: "yarn" }] },
+        packageManager: "pnpm@12.10.1",
+      }),
     ],
     [
       "packageManager names yarn@4.9.0, neither pnpm nor npm",
