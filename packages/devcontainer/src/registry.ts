@@ -209,8 +209,8 @@ export const resolveFeature = async (
 
   try {
     json = JSON.parse(body.toString("utf-8"));
-  } catch {
-    throw new Error(`The manifest of ${name} is not JSON`);
+  } catch (error) {
+    throw new Error(`The manifest of ${name} is not JSON`, { cause: error });
   }
 
   const manifest = manifestSchema.safeParse(json);
