@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 
 import {
+  BRANCH_CLEANUP_CONFIG_SCHEMA_URL,
   REGENERATION_CONFIG_SCHEMA_URL,
   REVIEW_SIZE_CONFIG_SCHEMA_URL,
 } from "@publira/maintenance-policies";
@@ -80,6 +81,8 @@ describe(respondWithHomePage, () => {
   it("links the schemas that the bot serves", async () => {
     const links = await readLinks();
 
+    expect(links).toContain(`${README_URL}#inactive-branch-cleanup`);
+    expect(links).toContain(BRANCH_CLEANUP_CONFIG_SCHEMA_URL);
     expect(links).toContain(REGENERATION_CONFIG_SCHEMA_URL);
     expect(links).toContain(REVIEW_SIZE_CONFIG_SCHEMA_URL);
   });

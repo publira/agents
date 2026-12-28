@@ -1,4 +1,5 @@
 import { createGitHubClient } from "@publira/github";
+import type { GitHubApp } from "@publira/github";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
@@ -67,7 +68,10 @@ const repoState = (defaultSha: string) => ({
   isArchived: false,
 });
 
-const setup = (overrides: Partial<Scenario> = {}) => {
+const setup = (
+  overrides: Partial<Scenario> = {},
+  getRepositoryOctokit = vi.fn<GitHubApp["getRepositoryOctokit"]>()
+) => {
   const fixture: Scenario = {
     activity,
     compareStatus: "ahead",
@@ -213,6 +217,7 @@ const setup = (overrides: Partial<Scenario> = {}) => {
   const run = (dryRun = false) =>
     cleanupInactiveBranches({
       dryRun,
+      getRepositoryOctokit,
       log,
       octokit,
       now: Date.parse("2026-12-27T00:00:00Z"),
@@ -285,6 +290,60 @@ describe(cleanupInactiveBranches, () => {
       "Branch would be deleted",
       expect.objectContaining({ backupRef: BACKUP })
     );
+  });
+
+  it("checks external issue sources with their own installation and keeps a linked branch", async () => {
+    const issueFetch = vi.fn<typeof fetch>().mockResolvedValue(
+      Response.json({
+        data: {
+          repository: {
+            issues: {
+              ...emptyConnection,
+              nodes: [
+                { id: "external-issue", linkedBranches: linkedConnection },
+              ],
+              totalCount: 1,
+            },
+          },
+        },
+      })
+    );
+
+    const getRepositoryOctokit = vi
+      .fn<GitHubApp["getRepositoryOctokit"]>()
+      .mockResolvedValue(createGitHubClient({ fetch: issueFetch }));
+
+    const { mutations, run } = setup(
+      {
+        config: "issueRepositories: [other-account/issue-tracker]",
+      },
+      getRepositoryOctokit
+    );
+
+    await run();
+
+    expect(getRepositoryOctokit).toHaveBeenCalledExactlyOnceWith({
+      owner: "other-account",
+      repo: "issue-tracker",
+    });
+    expect(issueFetch).toHaveBeenCalledOnce();
+    expect(mutations).toHaveLength(0);
+  });
+
+  it("keeps existing branches when a configured external installation is inaccessible", async () => {
+    const getRepositoryOctokit = vi
+      .fn<GitHubApp["getRepositoryOctokit"]>()
+      .mockRejectedValue(new Error("Installation not available"));
+
+    const { mutations, run } = setup(
+      {
+        config: "issueRepositories: [other-account/issue-tracker]",
+      },
+      getRepositoryOctokit
+    );
+
+    await expect(run()).rejects.toThrow("Installation not available");
+    expect(mutations).toHaveLength(0);
   });
 
   it.each<[string, Partial<Scenario>]>([

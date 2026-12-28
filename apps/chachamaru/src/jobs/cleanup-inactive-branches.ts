@@ -40,16 +40,22 @@ interface CleanupRunOptions {
 }
 
 interface CleanupRepositoryOptions extends CleanupRunOptions, RepositoryName {
+  getRepositoryOctokit: GitHubApp["getRepositoryOctokit"];
   octokit: Octokit;
 }
 
-interface CandidateOptions extends CleanupRepositoryOptions {
+interface IssueSource extends RepositoryName {
+  octokit: Octokit;
+}
+
+interface CandidateOptions extends CleanupRunOptions, RepositoryName {
+  octokit: Octokit;
   activity: BranchCleanupActivity;
   branch: CleanupBranchTip;
   config: BranchCleanupConfig;
   defaultBranch: CleanupBranchTip;
   repositoryId: string;
-  issueSources: RepositoryName[];
+  issueSources: IssueSource[];
 }
 
 // Advance the starting position daily so a full function's worth of work does
@@ -92,7 +98,7 @@ const cleanupCandidate = async ({
   /* oxlint-disable no-await-in-loop */
   for (const source of issueSources) {
     if (
-      await hasIssueBranchLink(octokit, source, {
+      await hasIssueBranchLink(source.octokit, source, {
         branch: branch.name,
         repositoryId,
         signal,
@@ -192,27 +198,39 @@ const cleanupCandidate = async ({
   writeLog("info", "Branch deleted", { reason: "inactive", status: "deleted" });
 };
 
-const issueSourcesFor = (
-  location: RepositoryName,
-  config: BranchCleanupConfig
-) => {
-  const sources = [
-    location,
-    ...config.issueRepositories.map(parseRepositoryName),
-  ];
+const repositoryKey = ({ owner, repo }: RepositoryName) =>
+  `${owner}/${repo}`.toLowerCase();
 
-  return [
-    ...new Map(
-      sources.map((source) => [
-        `${source.owner}/${source.repo}`.toLowerCase(),
-        source,
-      ])
-    ).values(),
-  ];
+const issueSourcesFor = async (
+  location: RepositoryName,
+  config: BranchCleanupConfig,
+  octokit: Octokit,
+  getRepositoryOctokit: GitHubApp["getRepositoryOctokit"]
+): Promise<IssueSource[]> => {
+  const localKey = repositoryKey(location);
+
+  const sources = new Map(
+    config.issueRepositories.map((name) => [
+      name.toLowerCase(),
+      parseRepositoryName(name),
+    ])
+  );
+
+  sources.delete(localKey);
+
+  const external = await Promise.all(
+    [...sources.values()].map(async (source) => ({
+      ...source,
+      octokit: await getRepositoryOctokit(source),
+    }))
+  );
+
+  return [{ ...location, octokit }, ...external];
 };
 
 export const cleanupInactiveBranches = async ({
   dryRun,
+  getRepositoryOctokit,
   log,
   now,
   octokit,
@@ -262,7 +280,6 @@ export const cleanupInactiveBranches = async ({
   }
 
   const { config } = parsed;
-  const issueSources = issueSourcesFor({ owner, repo }, config);
   const branches = await listCleanupBranchTips(octokit, location);
 
   const candidates = branches.filter(
@@ -281,6 +298,16 @@ export const cleanupInactiveBranches = async ({
           ...location,
           branches: candidates.map(({ name }) => name),
         });
+
+  const issueSources =
+    candidates.length === 0
+      ? []
+      : await issueSourcesFor(
+          { owner, repo },
+          config,
+          octokit,
+          getRepositoryOctokit
+        );
 
   // Keep candidate checks and guarded writes sequential within the time budget.
   /* oxlint-disable no-await-in-loop */
@@ -372,6 +399,7 @@ export const cleanupInactiveBranchesEverywhere = async ({
       const octokit = await app.getInstallationOctokit(installationId);
       await cleanupInactiveBranches({
         log: repoLog,
+        getRepositoryOctokit: app.getRepositoryOctokit,
         dryRun,
         now,
         octokit,

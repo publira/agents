@@ -1,4 +1,6 @@
 import {
+  BRANCH_CLEANUP_CONFIG_PATH,
+  BRANCH_CLEANUP_CONFIG_SCHEMA_URL,
   REGENERATION_CONFIG_PATH,
   REGENERATION_CONFIG_SCHEMA_URL,
   REVIEW_SIZE_CONFIG_PATH,
@@ -129,15 +131,17 @@ ${MARK.replace("<svg ", '<svg aria-hidden="true" ')}
 <h3>Issues</h3>
 <p>Fills in the ${section("issue-metadata", "type, fields, labels, and milestone")} that an issue lacks. Moves a parent issue to In progress ${section("starting-parent-issues", "once a sub-issue is started")}, and closes it ${section("closing-completed-issues", "once all of them are closed")}. Takes the ${section("clearing-waiting-for-release", "<code>waiting-for-release</code> label")} off an issue once a release carries what it waited for. Asks the assignees of an issue that is In progress without any activity whether they still work on it, and ${section("releasing-stale-claims", "releases it")} when nobody answers.</p>
 <h3>Scheduled upkeep</h3>
-<p>Every week, updates the ${section("agent-skills-updates", "agent skills")} that the repositories vendor. Every day, removes the expired exemptions from <code>minimumReleaseAge</code>. Every six hours, looks for open issues that ${section("reconciliation", "still lack metadata")}.</p>
+<p>Every week, updates the ${section("agent-skills-updates", "agent skills")} that the repositories vendor. Every day, removes the expired exemptions from <code>minimumReleaseAge</code> and ${section("inactive-branch-cleanup", "cleans up inactive branches")} in repositories that opt in. Every six hours, looks for open issues that ${section("reconciliation", "still lack metadata")}.</p>
 </section>
 <section aria-labelledby="use">
 <h2 id="use">What you can use</h2>
-<p>A repository that the bot maintains turns on two of its jobs with a file of its own. Each file has a JSON Schema, with which an editor completes and checks it, and the bot reviews a pull request that changes one.</p>
+<p>A repository that the bot maintains can configure jobs with files of its own. Each file has a JSON Schema, with which an editor completes and checks it, and the bot reviews a pull request that changes one.</p>
 <h3><code>${REGENERATION_CONFIG_PATH}</code></h3>
 <p>How to regenerate the generated output when Renovate updates a generator. See ${section("generated-output", "how to write the regeneration file")} and ${link(REGENERATION_CONFIG_SCHEMA_URL, "the regeneration schema")}.</p>
 <h3><code>${REVIEW_SIZE_CONFIG_PATH}</code></h3>
 <p>What the repository's files weigh in the review size of a pull request. See ${section("labelling-the-review-size", "how to write the review size file")} and ${link(REVIEW_SIZE_CONFIG_SCHEMA_URL, "the review size schema")}.</p>
+<h3><code>${BRANCH_CLEANUP_CONFIG_PATH}</code></h3>
+<p>Which inactive branches the bot can clean up. See ${section("inactive-branch-cleanup", "how to opt in")} and ${link(BRANCH_CLEANUP_CONFIG_SCHEMA_URL, "the branch cleanup schema")}.</p>
 <h3>Score a diff before you open its pull request</h3>
 <p>In a repository with a review size file, <code>POST /review-size</code> answers the score and the label that the bot would give your changes. Put the repository's name in place of <code>owner/name</code>:</p>
 <pre><code>git diff origin/main...HEAD |
