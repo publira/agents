@@ -36,6 +36,18 @@ describe(evaluateSquashCheckScope, () => {
     ).toStrictEqual({ result: "checked" });
   });
 
+  it("reads the dependencies whatever devEngines declares", () => {
+    expect(
+      evaluateSquashCheckScope({
+        packageJson: JSON.stringify({
+          devDependencies: { "@publira/commitlint-config": "catalog:" },
+          devEngines: { packageManager: "pnpm@12.31.0" },
+        }),
+        settings: SETTINGS,
+      })
+    ).toStrictEqual({ result: "checked" });
+  });
+
   it.each([
     [
       "the default branch has no root package.json",
