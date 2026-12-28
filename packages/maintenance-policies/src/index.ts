@@ -331,3 +331,19 @@ export {
   decideWebhookRedeliveries,
   MAX_WEBHOOK_DELIVERY_ATTEMPTS,
 } from "./webhook-redelivery.ts";
+
+export type {
+  BranchCleanupConfig,
+  BranchCleanupConfigResult,
+  BranchCleanupEvidence,
+  CleanupActivity,
+} from "./branch-cleanup.ts";
+
+export {
+  BRANCH_CLEANUP_CONFIG_JSON_SCHEMA,
+  BRANCH_CLEANUP_CONFIG_PATH,
+  BRANCH_CLEANUP_CONFIG_SCHEMA_URL,
+  branchCleanupExclusion,
+  branchCleanupSkipReason,
+  parseBranchCleanupConfig,
+} from "./branch-cleanup.ts";

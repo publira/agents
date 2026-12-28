@@ -1,4 +1,9 @@
 import {
+  BRANCH_CLEANUP_CONFIG_PATH,
+  BRANCH_CLEANUP_CONFIG_SCHEMA_URL,
+  parseBranchCleanupConfig,
+} from "./branch-cleanup.ts";
+import {
   parseRegenerationConfig,
   REGENERATION_CONFIG_PATH,
   REGENERATION_CONFIG_SCHEMA_URL,
@@ -33,6 +38,13 @@ interface ConfigFile {
 }
 
 const CONFIG_FILES: ReadonlyMap<string, ConfigFile> = new Map([
+  [
+    BRANCH_CLEANUP_CONFIG_PATH,
+    {
+      parse: parseBranchCleanupConfig,
+      schemaUrl: BRANCH_CLEANUP_CONFIG_SCHEMA_URL,
+    },
+  ],
   [
     REGENERATION_CONFIG_PATH,
     {
