@@ -71,6 +71,7 @@ const commitsOf = (...messages: string[]) => ({
 });
 
 const input: AgentDisclosureInput = {
+  author: "ykzts",
   ...commitsOf(`feat: x\n\n${CLAUDE}`),
   body: `## Summary\n\nText.\n\n${CLAUDE}`,
   draft: false,
@@ -197,14 +198,48 @@ describe(evaluateAgentDisclosures, () => {
     });
   });
 
-  it("asks for the disclosure on a Renovate pull request an agent helped with", () => {
-    expect(
-      evaluate({
-        ...commitsOf("chore(deps): update eve", `fix: x\n\n${CLAUDE}`),
-        body: "Updates eve.\n\n<!--renovate-debug:e30=-->",
-      })
-    ).toMatchObject({ action: "request", missing: [claude] });
+  describe("on a Renovate pull request an agent helped with", () => {
+    const renovate = {
+      ...commitsOf("chore(deps): update eve", `fix: x\n\n${CLAUDE}`),
+      author: "renovate[bot]",
+      body: "Updates eve.\n\n<!--renovate-debug:e30=-->",
+    };
+
+    it.each([
+      ["no trailers", renovate.body],
+      ["different trailers", `Updates eve.\n\n${CODEX}`],
+    ])("has nothing to ask of a description with %s", (_, body) => {
+      expect(evaluate({ ...renovate, body })).toStrictEqual({
+        action: "clear",
+        reason: "Renovate rewrites its description",
+      });
+    });
+
+    it.each<[string, Partial<AgentDisclosureInput>, string]>([
+      ["closed", { open: false }, "it is not open"],
+      ["a draft", { draft: true }, "it is a draft"],
+      [
+        "listed in part",
+        { commitCount: 251 },
+        "GitHub lists only 2 of its 251 commits",
+      ],
+    ])("still leaves one that is %s", (_, overrides, reason) => {
+      expect(evaluate({ ...renovate, ...overrides })).toStrictEqual({
+        action: "leave",
+        reason,
+      });
+    });
   });
+
+  it.each(["dependabot[bot]", "renovate", undefined])(
+    "asks for the disclosure when the author is %s",
+    (author) => {
+      expect(evaluate({ author, body: "Text." })).toMatchObject({
+        action: "request",
+        missing: [claude],
+      });
+    }
+  );
 
   it.each<[string, Partial<AgentDisclosureInput>, string]>([
     ["a closed pull request", { open: false }, "it is not open"],

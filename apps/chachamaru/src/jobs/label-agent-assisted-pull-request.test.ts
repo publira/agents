@@ -17,6 +17,7 @@ const ASSISTED =
 const UNASSISTED = "fix: handle a missing label";
 
 interface Scenario {
+  author?: string;
   draft?: boolean;
   messages?: readonly string[];
   /** How many commits it has; GitHub lists at most 250. */
@@ -30,6 +31,7 @@ interface Scenario {
 
 // Answers the GitHub API for publira/agents#70 and records the requests.
 const fakeGitHub = ({
+  author = "ykzts",
   draft = false,
   messages = [UNASSISTED, ASSISTED],
   commitCount = messages.length,
@@ -65,6 +67,7 @@ const fakeGitHub = ({
             labels: labels.map((name) => ({ name })),
             number: 70,
             state: "open",
+            user: { login: author },
           });
         }
 
@@ -137,6 +140,15 @@ describe(labelAgentAssistedPullRequest, () => {
     expect(github.writes).toStrictEqual([
       { body: { labels: ["ai-assisted"] }, route: `POST ${ISSUE_LABELS}` },
     ]);
+  });
+
+  it("labels a Renovate pull request too", async () => {
+    const github = fakeGitHub({ author: "renovate[bot]" });
+
+    await expect(runLabel(github.octokit)).resolves.toStrictEqual({
+      commits: 2,
+      status: "added",
+    });
   });
 
   it("takes the label off when no commit discloses an agent", async () => {

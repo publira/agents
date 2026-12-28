@@ -454,7 +454,7 @@ For a minute, the endpoint keeps what it read, and that a repository has no decl
 
 ### Requests for changes
 
-The bot requests changes on an open pull request, whoever its author is, on three grounds: its description does not [disclose the coding agents](#reviewing-agent-disclosures) that its commits do, its title and description [would not pass commitlint](#checking-the-squash-commits-message) as the squash commit, or it leaves one of [the bot's configuration files](#reviewing-the-bots-configuration-files) invalid. Fixed rules decide all of them.
+The bot requests changes on an open pull request on three grounds: its description does not [disclose the coding agents](#reviewing-agent-disclosures) that its commits do, its title and description [would not pass commitlint](#checking-the-squash-commits-message) as the squash commit, or it leaves one of [the bot's configuration files](#reviewing-the-bots-configuration-files) invalid. Fixed rules decide all of them. They apply whoever the author is, except that Renovate's pull requests are held to the last one only.
 
 One request stands at a time, for all grounds together, because GitHub counts only the last review of one reviewer: with a request for each, dismissing one could lift the other. The bot updates the request when a ground comes, changes, or goes, and dismisses it, with the reason, once none is left. It then minimizes the dismissed request as resolved, so that the timeline shows only what still needs attention; when that fails, the request stays dismissed, and the next evaluation that passes tries again. A request that still stands is never minimized. The bot recognizes its own by its login and a hidden marker, touches no other review, and never approves on these grounds.
 
@@ -466,7 +466,9 @@ The dismissal needs the Pull requests permission and, on a base branch that rest
 
 A squash merge takes the pull request's description as the commit message, so an `Assisted-by:` trailer that only the commits carry is lost. The bot [requests changes](#requests-for-changes) while the trailers that end the description disclose other agents or models than the commits do. It looks only at a pull request with at least one commit that has the trailer; without one, a disclosure in the description is left alone, and a force-push that removes the last such commit settles the request.
 
-It compares the distinct values of the commits' trailers with those of the description's last paragraph, which has to follow a blank line and hold nothing but trailers. The order, repeated values, the case of the key, line endings, and blank lines at the end do not matter; two models of one agent are two values, and an agent without a model is a value of its own. An example in prose or in a code block does not count. The review says which disclosures are missing, misplaced, or not in any commit, and shows the lines to copy. The bot edits the description only when a maintainer tells it to [trim it](#trimming-a-description-after-its-trailers); the review names that command when it would correct the description as it is, and only then. Renovate rewrites its descriptions, so the bot may ask again for a disclosure added to one.
+It compares the distinct values of the commits' trailers with those of the description's last paragraph, which has to follow a blank line and hold nothing but trailers. The order, repeated values, the case of the key, line endings, and blank lines at the end do not matter; two models of one agent are two values, and an agent without a model is a value of its own. An example in prose or in a code block does not count. The review says which disclosures are missing, misplaced, or not in any commit, and shows the lines to copy. The bot edits the description only when a maintainer tells it to [trim it](#trimming-a-description-after-its-trailers); the review names that command when it would correct the description as it is, and only then.
+
+Renovate's pull requests are left alone, whoever made their commits: Renovate rewrites its descriptions, so a disclosure added to one does not last. The squash commit of such a pull request therefore discloses an agent only when whoever merges it adds the trailer. Its commits still do, and so does the [`ai-assisted` label](#labelling-agent-assisted-pull-requests).
 
 ### Checking the squash commit's message
 
@@ -530,7 +532,7 @@ Some tools append a footer of their own to a description, below its `Assisted-by
 
 What counts as the command, and who can give it, is the same as for an [approval](#approving-on-a-maintainers-command). The bot trims the description of an open pull request that is not a draft, by the rules of the [review](#reviewing-agent-disclosures), and only when the result passes that check. It changes nothing, and logs why, when:
 
-- the description passes the check already, no commit discloses an agent, or GitHub does not list every commit, as with more than 250;
+- the description passes the check already, Renovate opened the pull request, no commit discloses an agent, or GitHub does not list every commit, as with more than 250;
 - no paragraph of the description consists of trailers with exactly the disclosures of the commits, or several do. One in a code block, or inside an HTML comment or an element that is not closed above it, such as `<details>`, does not count;
 - another `Assisted-by` trailer, or nothing but other trailers, such as a `Signed-off-by` in a paragraph of its own, follows the block; or
 - the description was edited after the comment, or in the same second, or the head moved while the bot read the pull request.

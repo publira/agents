@@ -1,3 +1,5 @@
+import { RENOVATE_LOGIN } from "./renovate-update.ts";
+
 /** One `Assisted-by:` value; the model is left out when it is unknown. */
 export interface AgentDisclosure {
   agent: string;
@@ -146,6 +148,8 @@ export interface AgentDisclosureInput {
   open: boolean;
   /** Whether it is a draft, which is reviewed once ready. */
   draft: boolean;
+  /** The login of its author, unset once the account is deleted. */
+  author: string | undefined;
   /** The pull request's body, which the squash commit takes as its message. */
   body: string;
   /** The commit the pull request's head was at when it was read. */
@@ -181,11 +185,15 @@ export type AgentDisclosureVerdict =
  * disclose the same agents and models as the trailers of its commits. The
  * squash commit takes the body as its message, so what the body lacks is lost.
  * Without a commit that discloses an agent there is nothing to preserve, and
- * the body is not looked at.
+ * the body is not looked at. Nor is it on a pull request that Renovate opened,
+ * whoever made its commits: Renovate rewrites the body, so nobody can correct
+ * it there. That clears the check rather than leaving it, so that an earlier
+ * change request is dismissed.
  */
 export const evaluateAgentDisclosures = ({
   open,
   draft,
+  author,
   body,
   headSha,
   commitCount,
@@ -212,6 +220,10 @@ export const evaluateAgentDisclosures = ({
       action: "leave",
       reason: `the commits GitHub lists do not include the head ${headSha}`,
     };
+  }
+
+  if (author === RENOVATE_LOGIN) {
+    return { action: "clear", reason: "Renovate rewrites its description" };
   }
 
   const expected = distinct(
