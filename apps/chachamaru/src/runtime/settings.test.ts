@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import type { Log } from "./log.ts";
-import { readSettings } from "./settings.ts";
+import { readBranchCleanupEnabled, readSettings } from "./settings.ts";
 
 describe(readSettings, () => {
   it("writes, but does not auto-merge, by default", () => {
@@ -62,4 +62,17 @@ describe(readSettings, () => {
       expect(log).toHaveBeenCalledTimes(2);
     }
   );
+});
+
+describe(readBranchCleanupEnabled, () => {
+  it.each([
+    [undefined, false],
+    ["false", false],
+    ["yes", false],
+    ["true", true],
+  ])("reads BRANCH_CLEANUP_ENABLED=%s as %s", (value, enabled) => {
+    expect(
+      readBranchCleanupEnabled(vi.fn<Log>(), { BRANCH_CLEANUP_ENABLED: value })
+    ).toBe(enabled);
+  });
 });

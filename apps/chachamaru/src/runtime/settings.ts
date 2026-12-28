@@ -22,14 +22,29 @@ interface Switch {
   invalid: boolean;
 }
 
-// An invalid value takes the safe side: dry run on, auto-merge off.
-const switches: Readonly<Record<keyof Settings, Switch>> = {
-  dryRun: { invalid: true, unset: false, variable: "DRY_RUN" },
-  renovateAutoMerge: {
-    invalid: false,
-    unset: false,
-    variable: "RENOVATE_AUTO_MERGE",
-  },
+type Environment = Readonly<Record<string, string | undefined>>;
+
+const readSwitch = (
+  { variable, unset, invalid }: Switch,
+  log: Log,
+  env: Environment
+) => {
+  const value = env[variable] ?? "";
+
+  if (value === "") {
+    return unset;
+  }
+
+  if (value === "true" || value === "false") {
+    return value === "true";
+  }
+
+  log("error", "Setting is invalid; using the safe value", {
+    setting: variable,
+    value: invalid,
+  });
+
+  return invalid;
 };
 
 /**
@@ -40,29 +55,27 @@ const switches: Readonly<Record<keyof Settings, Switch>> = {
  */
 export const readSettings = (
   log: Log,
-  env: Readonly<Record<string, string | undefined>> = process.env
-): Settings => {
-  const read = ({ variable, unset, invalid }: Switch) => {
-    const value = env[variable] ?? "";
+  env: Environment = process.env
+): Settings => ({
+  dryRun: readSwitch(
+    { invalid: true, unset: false, variable: "DRY_RUN" },
+    log,
+    env
+  ),
+  renovateAutoMerge: readSwitch(
+    { invalid: false, unset: false, variable: "RENOVATE_AUTO_MERGE" },
+    log,
+    env
+  ),
+});
 
-    if (value === "") {
-      return unset;
-    }
-
-    if (value === "true" || value === "false") {
-      return value === "true";
-    }
-
-    log("error", "Setting is invalid; using the safe value", {
-      setting: variable,
-      value: invalid,
-    });
-
-    return invalid;
-  };
-
-  return {
-    dryRun: read(switches.dryRun),
-    renovateAutoMerge: read(switches.renovateAutoMerge),
-  };
-};
+/** Only the cleanup schedule needs to read its deployment kill switch. */
+export const readBranchCleanupEnabled = (
+  log: Log,
+  env: Environment = process.env
+): boolean =>
+  readSwitch(
+    { invalid: false, unset: false, variable: "BRANCH_CLEANUP_ENABLED" },
+    log,
+    env
+  );

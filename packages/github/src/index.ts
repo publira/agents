@@ -245,3 +245,23 @@ export {
   listAppWebhookDeliveries,
   redeliverAppWebhookDelivery,
 } from "./webhook-delivery.ts";
+
+export type {
+  BranchCleanupActivity,
+  BranchCleanupState,
+  CleanupBranchTip,
+  CleanupRepositoryState,
+} from "./branch-cleanup.ts";
+
+export {
+  cleanupBackupRef,
+  deleteCleanupBranch,
+  getBranchCleanupState,
+  getCleanupActivity,
+  getCleanupRepository,
+  isCleanupTipReachable,
+  listCleanupActivity,
+  listCleanupBranchTips,
+} from "./branch-cleanup.ts";
+
+export { hasIssueBranchLink } from "./linked-branches.ts";
