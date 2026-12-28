@@ -96,6 +96,14 @@ describe(approveOnCommand, () => {
     await expect(github.run()).resolves.toMatchObject({ status: "approved" });
   });
 
+  it("approves a Renovate pull request whose description lacks its agents", async () => {
+    const github = fakePullRequest();
+    github.pull.author = "renovate[bot]";
+    github.pull.messages = [`chore(deps): x\n\n${DISCLOSURE}`];
+
+    await expect(github.run()).resolves.toMatchObject({ status: "approved" });
+  });
+
   it.each([
     ["a bot's comment", { type: "Bot" }, "the comment is not by a person"],
     [

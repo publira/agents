@@ -20,6 +20,7 @@ const commitsOf = (...messages: string[]) => ({
 });
 
 const input: AgentDisclosureInput = {
+  author: "ykzts",
   ...commitsOf(`feat: x\n\n${CLAUDE}`),
   body: `Text.\n\n${CLAUDE}\n\n${FOOTER}`,
   draft: false,
@@ -92,6 +93,11 @@ describe(evaluateTrailerTrim, () => {
   });
 
   it.each<[string, Partial<AgentDisclosureInput>, string]>([
+    [
+      "a Renovate pull request",
+      { author: "renovate[bot]" },
+      "Renovate rewrites its description",
+    ],
     [
       "a body that passes the check",
       { body: `Text.\n\n${CLAUDE}\n\n` },

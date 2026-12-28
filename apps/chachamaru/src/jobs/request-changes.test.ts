@@ -352,6 +352,30 @@ describe(requestChanges, () => {
     expect(github.states()).toStrictEqual(["DISMISSED", "CHANGES_REQUESTED"]);
   });
 
+  it("asks for no disclosure on a Renovate pull request", async () => {
+    const github = fakePullRequest();
+    github.pull.author = "renovate[bot]";
+
+    await expect(github.run()).resolves.toMatchObject({ status: "left" });
+    expect(github.writes).toStrictEqual([]);
+  });
+
+  it("dismisses a request that stands for the disclosures on a Renovate pull request", async () => {
+    const github = fakePullRequest();
+    await github.run();
+
+    github.pull.author = "renovate[bot]";
+
+    await expect(github.run()).resolves.toMatchObject({
+      resolvedReviews: { minimized: 1 },
+      reviews: [1],
+      status: "dismissed",
+    });
+    expect(github.dismissals).toStrictEqual([
+      expect.stringContaining("Renovate rewrites its description"),
+    ]);
+  });
+
   it("hides the dismissed request once, and it stays hidden on a regression", async () => {
     const github = fakePullRequest();
     await github.run();
@@ -767,6 +791,24 @@ describe("requestChanges for the files that configure the bot", () => {
       ["updated", true, false, ["CHANGES_REQUESTED"]],
       ["dismissed", true, false, ["DISMISSED"]],
     ]);
+  });
+
+  it("keeps only the files in the request on a Renovate pull request", async () => {
+    const github = fakeConfigChange();
+    github.pull.messages = [`feat: x\n\n${CLAUDE}`];
+    await github.run();
+
+    expect(github.reviews[0]?.body).toContain(CLAUDE);
+
+    github.pull.author = "renovate[bot]";
+
+    await expect(github.run()).resolves.toMatchObject({
+      reviews: [1],
+      status: "updated",
+    });
+    expect(github.reviews[0]?.body).not.toContain(CLAUDE);
+    expect(github.reviews[0]?.body).toContain(REGENERATE);
+    expect(github.states()).toStrictEqual(["CHANGES_REQUESTED"]);
   });
 
   it("keeps the disclosures it cannot judge in the request", async () => {

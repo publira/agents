@@ -237,6 +237,14 @@ describe(approveOnCodexReview, () => {
     expect(github.states()).toStrictEqual(["DISMISSED", "APPROVED"]);
   });
 
+  it("approves a Renovate pull request whose description lacks its agents", async () => {
+    const github = fakePullRequest();
+    github.pull.author = "renovate[bot]";
+    github.pull.messages = [`chore(deps): x\n\n${DISCLOSURE}`];
+
+    await expect(github.run()).resolves.toMatchObject({ status: "approved" });
+  });
+
   it("refuses while the pull request leaves a file that configures the bot invalid", async () => {
     const github = fakePullRequest();
     github.pull.files = { ".chachamaru/review-size.yml": "weights: 1" };
