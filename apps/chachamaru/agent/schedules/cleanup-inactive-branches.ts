@@ -4,7 +4,7 @@ import { cleanupInactiveBranchesEverywhere } from "#jobs/cleanup-inactive-branch
 import { FUNCTION_DURATION_MS } from "#runtime/function-deadline.ts";
 import { getGitHubApp } from "#runtime/github-app.ts";
 import { log, withFields } from "#runtime/log.ts";
-import { readBranchCleanupEnabled, readSettings } from "#runtime/settings.ts";
+import { readSettings } from "#runtime/settings.ts";
 
 export default defineSchedule({
   // Daily at 02:30 UTC.
@@ -16,12 +16,6 @@ export default defineSchedule({
     const scheduleLog = withFields(log, {
       schedule: "cleanup-inactive-branches",
     });
-
-    if (!readBranchCleanupEnabled(scheduleLog)) {
-      scheduleLog("info", "Schedule skipped: branch cleanup is disabled");
-
-      return;
-    }
 
     const app = getGitHubApp();
 

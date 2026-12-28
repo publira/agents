@@ -48,12 +48,11 @@ Set the production App's values in the Vercel project's Production environment o
 
 ### Settings
 
-Environment variables of the Vercel project turn the bot's writes on and off. Each is `true` or `false`; without it, or with it empty, the default applies. Any other value is logged as an error and read as the safe side: a dry run, or auto-merge and branch cleanup off. Vercel applies a changed value to the next deployment, so redeploy after changing one.
+Environment variables of the Vercel project turn the bot's writes on and off. Each is `true` or `false`; without it, or with it empty, the default applies. Any other value is logged as an error and read as the safe side: a dry run, or auto-merge off. Vercel applies a changed value to the next deployment, so redeploy after changing one.
 
 | Variable | Default | Effect |
 | --- | --- | --- |
 | `DRY_RUN` | `false` | Every job still evaluates and logs what it would do, but writes nothing to GitHub: no review, updated, dismissed, or minimized review, auto-merge, commit, branch, pull request, label, trimmed description, comment, reaction, issue metadata, or [release of an issue](#releasing-stale-claims), and no request to deliver a webhook again. The [reconciliation of issue metadata](#reconciliation) asks no model then. |
-| `BRANCH_CLEANUP_ENABLED` | `false` | Runs [inactive branch cleanup](#inactive-branch-cleanup) on opted-in repositories. |
 | `RENOVATE_AUTO_MERGE` | `false` | Has GitHub merge the Renovate pull requests the bot approved; see below. |
 
 The bot acts only on the repositories the App is installed on. To start on a new feature or more repositories, install the App on a few of them, run with `DRY_RUN=true`, read the logs, and then turn `DRY_RUN` off and widen the installation.
@@ -66,7 +65,7 @@ The models are Anthropic's, through AI Gateway, which calls them with the Anthro
 
 ### Inactive branch cleanup
 
-At 02:30 UTC daily, Chachamaru checks repositories with `.chachamaru/branch-cleanup.yml` on the default branch when `BRANCH_CLEANUP_ENABLED=true`. Use `DRY_RUN=true` to see the proposed deletions and backup refs without writing to GitHub.
+At 02:30 UTC daily, Chachamaru checks repositories with `.chachamaru/branch-cleanup.yml` on the default branch. This file opts the repository into cleanup. Set the deployment's `DRY_RUN=true` to stop all GitHub writes, including branch deletions and backup creation, while still logging proposed cleanup.
 
 ```yaml
 # yaml-language-server: $schema=https://chachamaru.publira.dev/schemas/branch-cleanup/v1.json

@@ -203,7 +203,7 @@ GitHub can deliver an event twice, a failed delivery is redelivered, a step is t
 
 ### Inactive branch cleanup
 
-The daily cleanup calls `cleanupInactiveBranchesEverywhere` without a model or a sandbox. Keep the opt-in parser and time-based eligibility in `@publira/maintenance-policies`, and GitHub reads and the guarded mutation in `@publira/github`. The repository declares all issue sources because GitHub exposes development links on issues only. Read every page needed to establish that there is no link, including on closed issues. Failed or incomplete reads keep the branch.
+The daily cleanup calls `cleanupInactiveBranchesEverywhere` without a model or a sandbox. The file on the default branch is the repository opt-in, and the existing `DRY_RUN` stops writes across the deployment. Keep the opt-in parser and time-based eligibility in `@publira/maintenance-policies`, and GitHub reads and the guarded mutation in `@publira/github`. The repository declares all issue sources because GitHub exposes development links on issues only. Read every page needed to establish that there is no link, including on closed issues. Failed or incomplete reads keep the branch.
 
 Activity comes from the repository's activity feed, with the evaluated branch's latest entry checked again before a write. The commit date, author, and branch creator are immaterial. Keep the activity ID as well as the SHA so that recreations at the same commit are detectable once the activity feed records them.
 
