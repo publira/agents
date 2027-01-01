@@ -33,7 +33,7 @@ import { connect } from "./session-options.ts";
 import type { SessionOptions } from "./session-options.ts";
 
 // renovate: datasource=npm depName=skills
-export const SKILLS_VERSION = "1.13.0";
+export const SKILLS_VERSION = "1.13.1";
 
 /** The branch the update pull request comes from. */
 export const SKILLS_UPDATE_BRANCH = "chachamaru/update-agent-skills";
