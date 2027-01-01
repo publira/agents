@@ -30,7 +30,7 @@
     "@publira/maintenance-policies": "workspace:*",
     "@publira/npm-registry": "workspace:*",
     "@publira/pnpm-workspace": "workspace:*",
-    "ai": "7.1.21",
+    "ai": "7.1.22",
     "conventional-changelog-conventionalcommits": "10.4.3",
     "eve": "1.29.0",
     "zod": "catalog:"
