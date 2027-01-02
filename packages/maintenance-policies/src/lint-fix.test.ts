@@ -200,7 +200,7 @@ describe(isLintFixRefusedPath, () => {
     ".github/renovate.json5",
     ".github/workflows/ci.yml",
   ])("refuses %s", (path) => {
-    expect(isLintFixRefusedPath(path)).toBeTruthy();
+    expect(isLintFixRefusedPath(path)).toBe(true);
   });
 
   it.each([
@@ -210,7 +210,7 @@ describe(isLintFixRefusedPath, () => {
     "docs/.github/notes.md",
     "my-package.json",
   ])("allows %s", (path) => {
-    expect(isLintFixRefusedPath(path)).toBeFalsy();
+    expect(isLintFixRefusedPath(path)).toBe(false);
   });
 });
 
@@ -225,7 +225,7 @@ describe(isLintFindingsFixRefusedPath, () => {
     ".oxfmtrc.jsonc",
     ".prettierignore",
   ])("refuses %s", (path) => {
-    expect(isLintFindingsFixRefusedPath(path)).toBeTruthy();
+    expect(isLintFindingsFixRefusedPath(path)).toBe(true);
   });
 
   it.each([
@@ -234,7 +234,7 @@ describe(isLintFindingsFixRefusedPath, () => {
     "docs/oxlint.config.md.txt.bak/notes.md",
     ".prettierrc",
   ])("allows %s", (path) => {
-    expect(isLintFindingsFixRefusedPath(path)).toBeFalsy();
+    expect(isLintFindingsFixRefusedPath(path)).toBe(false);
   });
 });
 

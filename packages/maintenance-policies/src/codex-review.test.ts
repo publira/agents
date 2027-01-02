@@ -55,9 +55,9 @@ const clean = {
 
 describe(isCodexReviewSummary, () => {
   it("goes by the login and the first line", () => {
-    expect(isCodexReviewSummary(body(), CODEX_LOGIN)).toBeTruthy();
-    expect(isCodexReviewSummary(body(), "ykzts")).toBeFalsy();
-    expect(isCodexReviewSummary(`> ${body()}`, CODEX_LOGIN)).toBeFalsy();
+    expect(isCodexReviewSummary(body(), CODEX_LOGIN)).toBe(true);
+    expect(isCodexReviewSummary(body(), "ykzts")).toBe(false);
+    expect(isCodexReviewSummary(`> ${body()}`, CODEX_LOGIN)).toBe(false);
   });
 });
 

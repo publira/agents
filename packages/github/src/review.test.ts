@@ -471,7 +471,7 @@ describe(dismissReview, () => {
 
     await expect(
       dismissReview(createGitHubClient({ fetch: github.fetch }), dismissal)
-    ).resolves.toBeTruthy();
+    ).resolves.toBe(true);
     expect(github.requests.at(-1)?.body).toStrictEqual({ message: "Fixed." });
   });
 
@@ -483,7 +483,7 @@ describe(dismissReview, () => {
 
     await expect(
       dismissReview(createGitHubClient({ fetch: github.fetch }), dismissal)
-    ).resolves.toBeFalsy();
+    ).resolves.toBe(false);
   });
 
   it.each([403, 422])(

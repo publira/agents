@@ -102,7 +102,7 @@ describe(evaluateStaleClaim, () => {
   ])("leaves an issue when %s", (reason, issue) => {
     expect(evaluate({ issue })).toMatchObject({ action: "leave", reason });
     expect(evaluateAsked([], issue)).toMatchObject({ action: "leave", reason });
-    expect(isIssueClaimed({ ...claimed, ...issue })).toBeFalsy();
+    expect(isIssueClaimed({ ...claimed, ...issue })).toBe(false);
   });
 
   it("leaves an issue that an open pull request closes", () => {
@@ -301,19 +301,19 @@ describe(evaluateStaleClaim, () => {
 
 describe(isIssueClaimed, () => {
   it("accepts an open issue that is assigned and In progress", () => {
-    expect(isIssueClaimed(claimed)).toBeTruthy();
+    expect(isIssueClaimed(claimed)).toBe(true);
   });
 });
 
 describe(isLongUnchanged, () => {
   it("accepts an issue on the day the bot named, earlier in the day", () => {
-    expect(isLongUnchanged({ updatedAt: ASKED_AT }, RELEASE_RUN)).toBeTruthy();
+    expect(isLongUnchanged({ updatedAt: ASKED_AT }, RELEASE_RUN)).toBe(true);
   });
 
   it("refuses an issue updated in the last days", () => {
-    expect(
-      isLongUnchanged(claimed, new Date("2026-12-06T00:00:00Z"))
-    ).toBeFalsy();
+    expect(isLongUnchanged(claimed, new Date("2026-12-06T00:00:00Z"))).toBe(
+      false
+    );
   });
 });
 

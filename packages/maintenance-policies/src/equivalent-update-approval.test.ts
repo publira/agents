@@ -15,7 +15,7 @@ import {
 
 describe(isRenovate, () => {
   it("accepts Renovate's bot account", () => {
-    expect(isRenovate({ login: "renovate[bot]", type: "Bot" })).toBeTruthy();
+    expect(isRenovate({ login: "renovate[bot]", type: "Bot" })).toBe(true);
   });
 
   it.each([
@@ -23,11 +23,11 @@ describe(isRenovate, () => {
     { login: "dependabot[bot]", type: "Bot" },
     { login: "renovate[bot]", type: "User" },
   ])("refuses $login ($type)", (account) => {
-    expect(isRenovate(account)).toBeFalsy();
+    expect(isRenovate(account)).toBe(false);
   });
 
   it("refuses a deleted account", () => {
-    expect(isRenovate(null)).toBeFalsy();
+    expect(isRenovate(null)).toBe(false);
   });
 });
 
@@ -661,10 +661,10 @@ describe(findPrecedentApprovers, () => {
 
 describe(isMaintainerPermission, () => {
   it.each(["admin", "write"])("takes %s as a maintainer's", (permission) => {
-    expect(isMaintainerPermission(permission)).toBeTruthy();
+    expect(isMaintainerPermission(permission)).toBe(true);
   });
 
   it.each(["read", "none", ""])("does not take %j", (permission) => {
-    expect(isMaintainerPermission(permission)).toBeFalsy();
+    expect(isMaintainerPermission(permission)).toBe(false);
   });
 });

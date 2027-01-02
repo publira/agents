@@ -19,7 +19,7 @@ describe(disclosesAgentAssistance, () => {
     ["the trailer in upper case", "fix: x\n\nASSISTED-BY: Codex:gpt-5"],
     ["the trailer after a tab", "fix: x\n\nAssisted-by:\tCodex:gpt-5"],
   ])("finds %s", (_, message) => {
-    expect(disclosesAgentAssistance(message)).toBeTruthy();
+    expect(disclosesAgentAssistance(message)).toBe(true);
   });
 
   it.each([
@@ -28,7 +28,7 @@ describe(disclosesAgentAssistance, () => {
     ["the token inside a line", "fix: drop the Assisted-by: trailer check"],
     ["a co-author trailer", "fix: x\n\nCo-authored-by: A <a@example.com>"],
   ])("ignores %s", (_, message) => {
-    expect(disclosesAgentAssistance(message)).toBeFalsy();
+    expect(disclosesAgentAssistance(message)).toBe(false);
   });
 });
 

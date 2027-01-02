@@ -129,7 +129,7 @@ describe(hasIssueBranchLink, () => {
         repositoryId: "repo-id",
         signal: options.signal,
       })
-    ).resolves.toBeTruthy();
+    ).resolves.toBe(true);
     expect(pages).toHaveLength(0);
   });
 });

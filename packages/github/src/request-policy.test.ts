@@ -245,6 +245,6 @@ describe(getRequestedWait, () => {
   });
 
   it("is not asked about an error that is no failed request", () => {
-    expect(requestFailure.safeParse(new Error("Failed")).success).toBeFalsy();
+    expect(requestFailure.safeParse(new Error("Failed")).success).toBe(false);
   });
 });

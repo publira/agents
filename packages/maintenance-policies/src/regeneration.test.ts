@@ -299,7 +299,7 @@ describe("the JSON Schema", () => {
   });
 
   it("accepts a declaration", () => {
-    expect(validate(parse(CONFIG))).toBeTruthy();
+    expect(validate(parse(CONFIG))).toBe(true);
   });
 
   it("accepts one without setup or workflow", () => {
@@ -309,11 +309,11 @@ describe("the JSON Schema", () => {
         paths: ["src/gen/**"],
         triggers: ["schema.graphql"],
       })
-    ).toBeTruthy();
+    ).toBe(true);
   });
 
   it("accepts named targets", () => {
-    expect(validate(parse(TARGETS_CONFIG))).toBeTruthy();
+    expect(validate(parse(TARGETS_CONFIG))).toBe(true);
   });
 
   it.each([
@@ -324,11 +324,11 @@ describe("the JSON Schema", () => {
       { gen: { ...parse(CONFIG), base: "main" } },
     ],
   ])("refuses targets: %s", (_label, declared) => {
-    expect(validate({ targets: declared })).toBeFalsy();
+    expect(validate({ targets: declared })).toBe(false);
   });
 
   it("refuses a target's field beside the targets", () => {
-    expect(validate({ ...parse(TARGETS_CONFIG), command: "make" })).toBeFalsy();
+    expect(validate({ ...parse(TARGETS_CONFIG), command: "make" })).toBe(false);
   });
 
   it.each([
@@ -339,7 +339,7 @@ describe("the JSON Schema", () => {
     ["a timeout over the maximum", { timeout: 481 }],
     ["a fractional setupTimeout", { setupTimeout: 1.5 }],
   ])("refuses %s", (_label, change) => {
-    expect(validate({ ...parse(CONFIG), ...change })).toBeFalsy();
+    expect(validate({ ...parse(CONFIG), ...change })).toBe(false);
   });
 
   it("is generated from the parser's definition", async () => {
@@ -355,7 +355,7 @@ describe(matchesPathPattern, () => {
     ["gen/**", "gen/v1/a.go"],
     ["buf.gen.yaml", "buf.gen.yaml"],
   ])("matches %s with %s", (pattern, path) => {
-    expect(matchesPathPattern(pattern, path)).toBeTruthy();
+    expect(matchesPathPattern(pattern, path)).toBe(true);
   });
 
   it.each([
@@ -364,13 +364,13 @@ describe(matchesPathPattern, () => {
     ["gen/**", "server/gen/a.go"],
     ["buf.gen.yaml", "proto/buf.gen.yaml"],
   ])("does not match %s with %s", (pattern, path) => {
-    expect(matchesPathPattern(pattern, path)).toBeFalsy();
+    expect(matchesPathPattern(pattern, path)).toBe(false);
   });
 });
 
 describe(matchesAnyPathPattern, () => {
   it("matches no path without patterns", () => {
-    expect(matchesAnyPathPattern([], "gen/a.go")).toBeFalsy();
+    expect(matchesAnyPathPattern([], "gen/a.go")).toBe(false);
   });
 });
 

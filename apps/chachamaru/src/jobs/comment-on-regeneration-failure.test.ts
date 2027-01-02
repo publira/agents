@@ -173,7 +173,7 @@ describe(commentOnRegenerationFailure, () => {
 
     const body = comments[0]?.body ?? "";
 
-    expect(body.startsWith(MARKER)).toBeTruthy();
+    expect(body.startsWith(MARKER)).toBe(true);
     expect(body).toContain("on head,");
     expect(body).toContain(
       "**Target `codegen`**: a `setup` command failed with exit code 127. The end of the output:\n\n```text\nnpm ERR! 404\n```"

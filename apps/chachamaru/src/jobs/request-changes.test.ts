@@ -475,7 +475,7 @@ describe(requestChanges, () => {
 
     const body = github.reviews[0]?.body ?? "";
 
-    expect(body.startsWith(CHANGE_REQUEST_MARKER)).toBeTruthy();
+    expect(body.startsWith(CHANGE_REQUEST_MARKER)).toBe(true);
     expect(body).toContain(`does not:\n\n\`\`\`text\n${CODEX}\n\`\`\``);
     expect(body).toContain(`\`\`\`text\n${CLAUDE}\n${CODEX}\n\`\`\``);
   });
@@ -703,7 +703,7 @@ describe("requestChanges for the files that configure the bot", () => {
 
     const body = github.reviews[0]?.body ?? "";
 
-    expect(body.startsWith(CHANGE_REQUEST_MARKER)).toBeTruthy();
+    expect(body.startsWith(CHANGE_REQUEST_MARKER)).toBe(true);
     expect(body).toMatch(/```text\n\.chachamaru\/regenerate\.yml: .*command/u);
     expect(body).toContain(
       "https://chachamaru.publira.dev/schemas/regenerate/v1.json"
@@ -915,7 +915,7 @@ describe("requestChanges for the squash commit's message", () => {
 
     const body = github.reviews[0]?.body ?? "";
 
-    expect(body.startsWith(CHANGE_REQUEST_MARKER)).toBeTruthy();
+    expect(body.startsWith(CHANGE_REQUEST_MARKER)).toBe(true);
     expect(body).toContain(`\`\`\`text\n${title} (#70)\n\`\`\``);
     expect(body).not.toContain("`Assisted-by`");
     expect(
