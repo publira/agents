@@ -1628,11 +1628,11 @@ describe(finishLintFix, () => {
       paths: ["README.md", "src/index.ts"],
       status: "would-commit",
     });
-    expect(
-      existsSync(path.join(sandbox.worktree, "src/helper.ts"))
-    ).toBeFalsy();
+    expect(existsSync(path.join(sandbox.worktree, "src/helper.ts"))).toBe(
+      false
+    );
     // What the install and the tools left stays.
-    expect(existsSync(path.join(sandbox.worktree, ".lint-cache"))).toBeTruthy();
+    expect(existsSync(path.join(sandbox.worktree, ".lint-cache"))).toBe(true);
   });
 
   it("commits no automatic fix that the model replaced in the sandbox", async () => {
@@ -1690,7 +1690,7 @@ describe(finishLintFix, () => {
       status: "unfixed",
     } satisfies ApplyLintFixesResult);
     expect(model).not.toHaveBeenCalled();
-    expect(sandbox.networkDenied()).toBeFalsy();
+    expect(sandbox.networkDenied()).toBe(false);
     expect(github.writes).toStrictEqual([]);
   });
 });

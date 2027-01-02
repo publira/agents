@@ -9,7 +9,7 @@ describe(isAgentSkillsPath, () => {
     ".agents/skills/coding-standards",
     ".claude/skills/ultracite",
   ])("accepts %s", (path) => {
-    expect(isAgentSkillsPath(path)).toBeTruthy();
+    expect(isAgentSkillsPath(path)).toBe(true);
   });
 
   it.each([
@@ -20,7 +20,7 @@ describe(isAgentSkillsPath, () => {
     "skills/ultracite/SKILL.md",
     ".github/workflows/skills-update.yml",
   ])("rejects %s", (path) => {
-    expect(isAgentSkillsPath(path)).toBeFalsy();
+    expect(isAgentSkillsPath(path)).toBe(false);
   });
 });
 

@@ -230,7 +230,7 @@ describe(ensureIssueComment, () => {
       await expect(
         ensureIssueComment(createGitHubClient({ fetch: github.fetch }), marked)
       ).resolves.toStrictEqual({ created: false, id: 1 });
-      expect(github.requests[0]?.url.searchParams.has("since")).toBeFalsy();
+      expect(github.requests[0]?.url.searchParams.has("since")).toBe(false);
     });
 
     it("posts the comment when none has the marker", async () => {

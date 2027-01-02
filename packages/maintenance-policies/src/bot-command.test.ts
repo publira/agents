@@ -9,8 +9,8 @@ describe(formatBotCommand, () => {
     const comment = formatBotCommand("trim-after-trailers", BOT);
 
     expect(comment).toBe("@chachamaru-bot trim-after-trailers");
-    expect(isBotCommand(comment, "trim-after-trailers", BOT)).toBeTruthy();
-    expect(isBotCommand(comment, "approve", BOT)).toBeFalsy();
+    expect(isBotCommand(comment, "trim-after-trailers", BOT)).toBe(true);
+    expect(isBotCommand(comment, "approve", BOT)).toBe(false);
   });
 });
 
@@ -20,7 +20,7 @@ describe(isBotCommand, () => {
     "@Chachamaru-Bot  Approve",
     "\r\n  @chachamaru-bot approve \r\n",
   ])("reads %j as the command", (body) => {
-    expect(isBotCommand(body, "approve", BOT)).toBeTruthy();
+    expect(isBotCommand(body, "approve", BOT)).toBe(true);
   });
 
   it.each([
@@ -45,7 +45,7 @@ describe(isBotCommand, () => {
     "\t@chachamaru-bot approve",
     "<!-- @chachamaru-bot approve -->",
   ])("does not read %j as the command", (body) => {
-    expect(isBotCommand(body, "approve", BOT)).toBeFalsy();
+    expect(isBotCommand(body, "approve", BOT)).toBe(false);
   });
 
   it.each([
@@ -59,18 +59,18 @@ describe(isBotCommand, () => {
     const trim = `${formatBotCommand("trim-after-trailers", BOT)}${footer}`;
     const approve = `${formatBotCommand("approve", BOT)}${footer}`;
 
-    expect(isBotCommand(trim, "trim-after-trailers", BOT)).toBeTruthy();
-    expect(isBotCommand(trim, "approve", BOT)).toBeFalsy();
-    expect(isBotCommand(approve, "approve", BOT)).toBeTruthy();
-    expect(isBotCommand(approve, "trim-after-trailers", BOT)).toBeFalsy();
+    expect(isBotCommand(trim, "trim-after-trailers", BOT)).toBe(true);
+    expect(isBotCommand(trim, "approve", BOT)).toBe(false);
+    expect(isBotCommand(approve, "approve", BOT)).toBe(true);
+    expect(isBotCommand(approve, "trim-after-trailers", BOT)).toBe(false);
   });
 
   it("tells the request for the status from the other commands", () => {
     const comment = formatBotCommand("status", BOT);
 
-    expect(isBotCommand(comment, "status", BOT)).toBeTruthy();
-    expect(isBotCommand(comment, "approve", BOT)).toBeFalsy();
-    expect(isBotCommand(`${comment}?`, "status", BOT)).toBeFalsy();
+    expect(isBotCommand(comment, "status", BOT)).toBe(true);
+    expect(isBotCommand(comment, "approve", BOT)).toBe(false);
+    expect(isBotCommand(`${comment}?`, "status", BOT)).toBe(false);
   });
 
   it.each([
@@ -90,6 +90,6 @@ describe(isBotCommand, () => {
     "    @chachamaru-bot trim-after-trailers\n\n---\nA footer.",
     "@chachamaru-bot approve\n\n---\n@chachamaru-bot trim-after-trailers",
   ])("does not take what is around the command in %j for a footer", (body) => {
-    expect(isBotCommand(body, "trim-after-trailers", BOT)).toBeFalsy();
+    expect(isBotCommand(body, "trim-after-trailers", BOT)).toBe(false);
   });
 });

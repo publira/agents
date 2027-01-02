@@ -1070,7 +1070,7 @@ describe(regenerateGeneratedOutput, () => {
           ({ cwd, env }) =>
             env?.CI === "true" && cwd?.includes("ios-packages") === true
         )
-      ).toBeFalsy();
+      ).toBe(false);
     });
   });
 

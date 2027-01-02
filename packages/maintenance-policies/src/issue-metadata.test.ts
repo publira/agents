@@ -81,7 +81,7 @@ describe(isDescriptiveLabel, () => {
     "refactoring",
     "security",
   ])("accepts %s", (name) => {
-    expect(isDescriptiveLabel(name)).toBeTruthy();
+    expect(isDescriptiveLabel(name)).toBe(true);
   });
 
   it.each([
@@ -97,7 +97,7 @@ describe(isDescriptiveLabel, () => {
     "needs-triage",
     "do not merge",
   ])("refuses %s", (name) => {
-    expect(isDescriptiveLabel(name)).toBeFalsy();
+    expect(isDescriptiveLabel(name)).toBe(false);
   });
 });
 
@@ -114,14 +114,14 @@ describe(findIssueMetadataQuestions, () => {
       milestones: vocabulary.milestones,
       types: vocabulary.types,
     });
-    expect(hasRequiredQuestions(questions)).toBeTruthy();
+    expect(hasRequiredQuestions(questions)).toBe(true);
   });
 
   it("asks for nothing on its own once an issue is complete", () => {
     const questions = findIssueMetadataQuestions(complete, vocabulary);
 
-    expect(hasRequiredQuestions(questions)).toBeFalsy();
-    expect(hasOptionalQuestions(complete, questions)).toBeFalsy();
+    expect(hasRequiredQuestions(questions)).toBe(false);
+    expect(hasOptionalQuestions(complete, questions)).toBe(false);
   });
 
   it("takes empty labels and optional fields as optional", () => {
@@ -131,8 +131,8 @@ describe(findIssueMetadataQuestions, () => {
     ]) {
       const questions = findIssueMetadataQuestions(issue, vocabulary);
 
-      expect(hasRequiredQuestions(questions)).toBeFalsy();
-      expect(hasOptionalQuestions(issue, questions)).toBeTruthy();
+      expect(hasRequiredQuestions(questions)).toBe(false);
+      expect(hasOptionalQuestions(issue, questions)).toBe(true);
       expect(listRequiredIssueMetadataGaps(issue, vocabulary)).toStrictEqual(
         []
       );
@@ -146,7 +146,7 @@ describe(findIssueMetadataQuestions, () => {
       types: [{ name: "Task" }],
     });
 
-    expect(hasRequiredQuestions(questions)).toBeFalsy();
+    expect(hasRequiredQuestions(questions)).toBe(false);
   });
 
   it("follows the types a field is pinned to", () => {

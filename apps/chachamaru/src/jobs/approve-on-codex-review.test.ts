@@ -134,7 +134,7 @@ describe(approveOnCodexReview, () => {
         user: { login: BOT },
       },
     ]);
-    expect(github.reviews[0]?.body.startsWith(own)).toBeTruthy();
+    expect(github.reviews[0]?.body.startsWith(own)).toBe(true);
   });
 
   it.each([

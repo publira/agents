@@ -272,7 +272,7 @@ describe(cleanupInactiveBranches, () => {
     await run();
 
     expect(mutations).toHaveLength(1);
-    expect(fixture.refExists).toBeTruthy();
+    expect(fixture.refExists).toBe(true);
     expect(log).toHaveBeenCalledWith(
       "warn",
       "Guarded branch cleanup was not confirmed",

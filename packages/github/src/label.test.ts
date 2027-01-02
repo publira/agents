@@ -55,7 +55,7 @@ describe(removeIssueLabel, () => {
 
     await expect(
       removeIssueLabel(createGitHubClient({ fetch: github.fetch }), options)
-    ).resolves.toBeTruthy();
+    ).resolves.toBe(true);
     expect(github.routes).toStrictEqual([`DELETE ${issueLabel}`]);
   });
 
@@ -64,7 +64,7 @@ describe(removeIssueLabel, () => {
 
     await expect(
       removeIssueLabel(createGitHubClient({ fetch: github.fetch }), options)
-    ).resolves.toBeFalsy();
+    ).resolves.toBe(false);
   });
 
   it("passes on any other failure", async () => {

@@ -170,7 +170,7 @@ describe("the JSON Schema", () => {
   });
 
   it("accepts a declaration", () => {
-    expect(validate(parse(CONFIG))).toBeTruthy();
+    expect(validate(parse(CONFIG))).toBe(true);
   });
 
   it.each([
@@ -180,7 +180,7 @@ describe("the JSON Schema", () => {
     ["a negative one", { weights: [{ coefficient: -1, paths: ["a"] }] }],
     ["no paths", { weights: [{ coefficient: 1, paths: [] }] }],
   ])("refuses %s", (_, declaration) => {
-    expect(validate(declaration)).toBeFalsy();
+    expect(validate(declaration)).toBe(false);
   });
 
   // A change that makes a valid declaration invalid needs a new major

@@ -160,7 +160,7 @@ describe("a failed GraphQL request", () => {
   it("refuses another error", () => {
     expect(
       graphqlRequestFailure.safeParse(new Error("socket hang up")).success
-    ).toBeFalsy();
+    ).toBe(false);
   });
 });
 

@@ -235,7 +235,7 @@ describe(requestsReleaseAgeExemption, () => {
     "@Chachamaru-Bot please add them.",
     "Add them, @chachamaru-bot",
   ])("reads %j as a request", (body) => {
-    expect(requestsReleaseAgeExemption(body, BOT)).toBeTruthy();
+    expect(requestsReleaseAgeExemption(body, BOT)).toBe(true);
   });
 
   it.each([
@@ -246,6 +246,6 @@ describe(requestsReleaseAgeExemption, () => {
     "> reply `@chachamaru-bot add`\n\nNot yet.",
     "foo@chachamaru-bot add",
   ])("does not read %j as a request", (body) => {
-    expect(requestsReleaseAgeExemption(body, BOT)).toBeFalsy();
+    expect(requestsReleaseAgeExemption(body, BOT)).toBe(false);
   });
 });

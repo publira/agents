@@ -27,7 +27,7 @@ describe(isDevContainerConfigPath, () => {
     ".devcontainer/python/devcontainer.json",
     ".devcontainer.json",
   ])("accepts %s", (path) => {
-    expect(isDevContainerConfigPath(path)).toBeTruthy();
+    expect(isDevContainerConfigPath(path)).toBe(true);
   });
 
   it.each([
@@ -36,7 +36,7 @@ describe(isDevContainerConfigPath, () => {
     ".devcontainer/a/b/devcontainer.json",
     "apps/web/.devcontainer/devcontainer.json",
   ])("refuses %s", (path) => {
-    expect(isDevContainerConfigPath(path)).toBeFalsy();
+    expect(isDevContainerConfigPath(path)).toBe(false);
   });
 });
 

@@ -140,7 +140,7 @@ describe(isPackageNamePattern, () => {
   it.each(["@oxlint/binding-*", "@oxlint/*", "@oxlint/binding-*-gnu"])(
     "accepts %s",
     (pattern) => {
-      expect(isPackageNamePattern(pattern)).toBeTruthy();
+      expect(isPackageNamePattern(pattern)).toBe(true);
     }
   );
 
@@ -153,7 +153,7 @@ describe(isPackageNamePattern, () => {
     "@oxlint/Binding-*",
     "!@oxlint/binding-*",
   ])("rejects %s", (pattern) => {
-    expect(isPackageNamePattern(pattern)).toBeFalsy();
+    expect(isPackageNamePattern(pattern)).toBe(false);
   });
 });
 
@@ -165,7 +165,7 @@ describe(matchesPackageNamePattern, () => {
     ["@oxlint/*-*-*", "@oxlint/binding-linux-x64-gnu"],
     ["@oxlint/binding-*", "@oxlint/binding-"],
   ])("matches %s to %s", (pattern, name) => {
-    expect(matchesPackageNamePattern(pattern, name)).toBeTruthy();
+    expect(matchesPackageNamePattern(pattern, name)).toBe(true);
   });
 
   it.each([
@@ -176,7 +176,7 @@ describe(matchesPackageNamePattern, () => {
     // The dot is no wildcard.
     ["@oxlint/binding.*", "@oxlint/binding-linux-x64-gnu"],
   ])("does not match %s to %s", (pattern, name) => {
-    expect(matchesPackageNamePattern(pattern, name)).toBeFalsy();
+    expect(matchesPackageNamePattern(pattern, name)).toBe(false);
   });
 });
 
